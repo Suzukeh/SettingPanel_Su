@@ -22,13 +22,13 @@
 --track@max_height:最大高さ,0,4096,0,1,制限なし
 --track@scroll_y:スクロールY,0,4000,0,1
 --track@bg_alpha:背景不透明度,0,100,100,1
---select@theme_mode:テーマ=2,AviUtl2連動=0,ダーク=1,標準=2,カスタム=3
+--select@theme_mode:テーマ=0,標準=0,AviUtl2連動=1,カスタム=2
 --group
 
 --group:カスタム配色,false
---color@col_bg:ヘッダー背景色,0x141414
---color@col_panel:パネル背景色,0x1b1b1b
---color@col_border:枠線色,0x555555
+--color@col_bg:ヘッダー背景色,0x2a2a2a
+--color@col_panel:パネル背景色,0x202020
+--color@col_border:枠線色,0x909090
 --color@col_text:文字色,0xffffff
 --color@col_accent:アクセント色,0xb88070
 --group

@@ -76,19 +76,17 @@ pub struct Theme {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
-    AviUtl2,
-    Dark,
     Default,
+    AviUtl2,
     Custom,
 }
 
 impl ThemeMode {
     pub fn from_i32(v: i32) -> Self {
         match v {
-            0 => Self::AviUtl2,
-            1 => Self::Dark,
-            2 => Self::Default,
-            3 => Self::Custom,
+            0 => Self::Default,
+            1 => Self::AviUtl2,
+            2 => Self::Custom,
             _ => Self::Default,
         }
     }
@@ -104,36 +102,6 @@ pub struct CustomColors {
 }
 
 impl Theme {
-    /// 添付スクリーンショット風のダークテーマ（C:\AviUtl2\data\style.conf 準拠）
-    pub fn dark() -> Self {
-        Self {
-            panel_bg: Rgba::from_hex(0x1b1b1b),
-            header_bg: Rgba::from_hex(0x141414),
-            window_border: Rgba::from_hex(0x3a3a3a),
-            grouping_bg: Rgba::from_hex(0x282828),
-            grouping_sep: Rgba::from_hex(0x333333),
-            button_body: Rgba::from_hex(0x202020),
-            border: Rgba::from_hex(0x555555),
-            track_bg: Rgba::from_hex(0x232323),
-            track_border: Rgba::from_hex(0x4a4a4a),
-            thumb_body: Rgba::from_hex(0x666666),
-            slider_cursor: Rgba::from_hex(0xb88070),
-            text: Rgba::from_hex(0xffffff),
-            text_disable: Rgba::from_hex(0xa0a0a0),
-            accent: Rgba::from_hex(0xb88070),
-            control_font: FontSpec {
-                family: "Yu Gothic UI".to_string(),
-                size: 12.5,
-            },
-            edit_font: FontSpec {
-                family: "Consolas".to_string(),
-                size: 12.5,
-            },
-            item_header_width: 96.0,
-            item_height: 22.0,
-        }
-    }
-
     /// AviUtl2 標準 style.conf の配色
     pub fn default_aviutl2() -> Self {
         Self {
@@ -166,11 +134,10 @@ impl Theme {
 
     pub fn resolve(mode: ThemeMode, bg_alpha: f32, custom: CustomColors) -> Self {
         let mut theme = match mode {
-            ThemeMode::AviUtl2 => Self::from_aviutl2_config().unwrap_or_else(Self::dark),
-            ThemeMode::Dark => Self::dark(),
             ThemeMode::Default => Self::default_aviutl2(),
+            ThemeMode::AviUtl2 => Self::from_aviutl2_config().unwrap_or_else(Self::default_aviutl2),
             ThemeMode::Custom => {
-                let mut t = Self::dark();
+                let mut t = Self::default_aviutl2();
                 if let Some(bg) = custom.bg {
                     t.header_bg = Rgba::from_hex(bg);
                     t.track_bg = darken(t.header_bg, 1.15);
@@ -214,7 +181,7 @@ impl Theme {
             return None;
         }
         std::panic::catch_unwind(|| {
-            let mut theme = Self::dark();
+            let mut theme = Self::default_aviutl2();
             if let Some(c) = cfg_color("Background") {
                 theme.panel_bg = c;
                 theme.header_bg = darken(c, 0.80);

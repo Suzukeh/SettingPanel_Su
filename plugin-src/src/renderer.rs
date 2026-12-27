@@ -1302,7 +1302,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
-            theme: Theme::dark(),
+            theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
         assert!(img.width > 0 && img.height > 0);
@@ -1371,7 +1371,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
-            theme: Theme::dark(),
+            theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
         assert_eq!(img.height, expected_h, "card gap should be zero");
@@ -1414,7 +1414,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
-            theme: Theme::dark(),
+            theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
         let blue_pixels = img
