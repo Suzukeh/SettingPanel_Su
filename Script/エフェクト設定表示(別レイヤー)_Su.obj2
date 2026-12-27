@@ -1,0 +1,84 @@
+--information:エフェクト設定表示_Su v0.1.0 by Suzuke
+--label:情報
+
+--select@target_mode:対象指定=0,上のレイヤー=0,下のレイヤー=1,レイヤー番号指定=2
+--track@target_layer:対象レイヤー,1,100,1,1
+--track@layer_offset:相対レイヤー数,1,20,1,1
+--hide@target_layer:target_mode~=2
+--hide@layer_offset:target_mode==2
+
+--group:表示絞り込み,true
+--track@effect_index:エフェクト番号,0,50,0,1,全て
+--string@effect_filter:エフェクト名フィルタ,""
+--check@show_io:入出力を表示,true
+--check@merge_io:入出力を統合表示,true
+--check@show_disabled:無効エフェクトを表示,true
+--check@show_header_icons:ヘッダーアイコン表示,true
+--group
+
+--group:レイアウト・外観,true
+--track@panel_width:パネル幅,220,1600,390,1
+--track@ui_scale:UI倍率,0.5,4.0,2.0,0.1
+--track@max_height:最大高さ,0,4096,0,1,制限なし
+--track@scroll_y:スクロールY,0,4000,0,1
+--track@bg_alpha:背景不透明度,0,100,100,1
+--select@theme_mode:テーマ=0,AviUtl2連動=0,ダーク=1,標準=2,カスタム=3
+--group
+
+--group:カスタム配色,false
+--color@col_bg:ヘッダー背景色,0x141414
+--color@col_panel:パネル背景色,0x1b1b1b
+--color@col_border:枠線色,0x555555
+--color@col_text:文字色,0xffffff
+--color@col_accent:アクセント色,0xb88070
+--group
+
+local ok, mod = pcall(obj.module, "effect_inspector_Su")
+if not ok or type(mod) ~= "table" or type(mod.render_panel) ~= "function" then
+    obj.setfont("Yu Gothic UI", 24, 3, 0xff8080, 0x000000)
+    obj.load("text", "effect_inspector_Su.aux2 が読み込まれていません")
+    return
+end
+
+local lyr
+if target_mode == 0 then
+    lyr = math.max(1, obj.layer - math.floor(layer_offset))
+elseif target_mode == 1 then
+    lyr = obj.layer + math.floor(layer_offset)
+else
+    lyr = math.max(1, math.floor(target_layer))
+end
+
+local opts = {
+    effect_index = math.floor(effect_index),
+    effect_filter = effect_filter or "",
+    show_io = show_io,
+    merge_io = merge_io,
+    show_disabled = show_disabled,
+    show_header_icons = show_header_icons,
+    panel_width = panel_width,
+    ui_scale = ui_scale,
+    max_height = max_height,
+    scroll_y = scroll_y,
+    bg_alpha = bg_alpha,
+    theme_mode = theme_mode,
+    col_bg = col_bg,
+    col_panel = col_panel,
+    col_border = col_border,
+    col_text = col_text,
+    col_accent = col_accent,
+}
+
+local scene_frame = obj.frame_s + obj.frame
+local w, h, token = mod.render_panel(lyr, scene_frame, -1, 0, 0, opts)
+if not w or w <= 0 or h <= 0 or not token or token <= 0 then
+    obj.setfont("Yu Gothic UI", 20, 3, 0xcccccc, 0x000000)
+    obj.load("text", string.format("Layer %d に表示対象がありません", lyr))
+    return
+end
+
+obj.clearbuffer("object", w, h)
+local dst, dw, dh = obj.getpixeldata("object", "bgra")
+if dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh) then
+    obj.putpixeldata("object", dst, dw, dh, "bgra")
+end

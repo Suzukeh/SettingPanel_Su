@@ -1,0 +1,1193 @@
+use anyhow::{Context, Result};
+use windows::Win32::Graphics::Direct2D::Common::{
+    D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT,
+    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED,
+    D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
+};
+use windows::Win32::Graphics::Direct2D::{
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
+    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
+    ID2D1SolidColorBrush, ID2D1StrokeStyle,
+};
+use windows::Win32::Graphics::DirectWrite::{
+    DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+};
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Imaging::{
+    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+    WICBitmapCacheOnLoad, WICRect,
+};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::core::{PCWSTR, w};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::inspector::{EffectCard, ObjectSnapshot, UiRow};
+use crate::style::{Rgba, Theme};
+
+const MAX_TEXTURE_DIM: u32 = 4096;
+const HEADER_HEIGHT: f32 = 26.0;
+const GROUP_HEIGHT: f32 = 20.0;
+const ROW_HEIGHT: f32 = 24.0;
+const MULTILINE_HEIGHT: f32 = 40.0;
+const SEPARATOR_HEIGHT: f32 = 14.0;
+const CARD_GAP: f32 = 4.0;
+const CARD_BOTTOM_PAD: f32 = 4.0;
+const CTRL_PAD_Y: f32 = 2.0;
+
+#[derive(Debug, Clone)]
+pub struct RenderOptions {
+    pub panel_width: f32,
+    pub ui_scale: f32,
+    pub max_height: f32,
+    pub scroll_y: f32,
+    pub show_header_icons: bool,
+    pub theme: Theme,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            panel_width: 360.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            theme: Theme::dark(),
+        }
+    }
+}
+
+pub struct RenderedImage {
+    pub width: u32,
+    pub height: u32,
+    /// BGRA8 バッファ（32bpp）
+    pub bgra: Vec<u8>,
+}
+
+struct Factories {
+    wic: IWICImagingFactory,
+    d2d: ID2D1Factory,
+    dwrite: IDWriteFactory,
+}
+
+thread_local! {
+    // プロセス終了 / DLL unload 時に COM ランタイムの破棄順序と競合して
+    // 0xc0000005 になるのを避けるため ManuallyDrop で保持する。
+    static FACTORIES: std::cell::RefCell<std::mem::ManuallyDrop<Option<Factories>>> =
+        const { std::cell::RefCell::new(std::mem::ManuallyDrop::new(None)) };
+}
+
+fn with_factories<R>(f: impl FnOnce(&Factories) -> Result<R>) -> Result<R> {
+    FACTORIES.with(|cell| {
+        if cell.borrow().is_none() {
+            let created = unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let wic: IWICImagingFactory =
+                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)
+                        .context("IWICImagingFactory の作成に失敗")?;
+                let d2d: ID2D1Factory =
+                    D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)
+                        .context("ID2D1Factory の作成に失敗")?;
+                let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)
+                    .context("IDWriteFactory の作成に失敗")?;
+                Factories { wic, d2d, dwrite }
+            };
+            *cell.borrow_mut() = std::mem::ManuallyDrop::new(Some(created));
+        }
+        let borrow = cell.borrow();
+        f(borrow.as_ref().expect("factories initialized"))
+    })
+}
+
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+fn card_height(card: &EffectCard) -> f32 {
+    let mut h = HEADER_HEIGHT;
+    if card.rows.is_empty() {
+        return h + CARD_BOTTOM_PAD;
+    }
+    for row in &card.rows {
+        h += row_height(row);
+    }
+    h + CARD_BOTTOM_PAD
+}
+
+fn row_height(row: &UiRow) -> f32 {
+    match row {
+        UiRow::GroupHeader { .. } => GROUP_HEIGHT,
+        UiRow::Separator { .. } => SEPARATOR_HEIGHT,
+        UiRow::Text {
+            multiline: true, ..
+        } => MULTILINE_HEIGHT,
+        _ => ROW_HEIGHT,
+    }
+}
+
+pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Result<RenderedImage> {
+    let logical_w = opts.panel_width.clamp(220.0, 1600.0);
+    let scale = opts.ui_scale.clamp(0.5, 4.0);
+
+    let mut total_h = 0.0f32;
+    for (i, card) in snapshot.cards.iter().enumerate() {
+        if i > 0 {
+            total_h += CARD_GAP;
+        }
+        total_h += card_height(card);
+    }
+    if total_h < HEADER_HEIGHT {
+        total_h = HEADER_HEIGHT;
+    }
+
+    let visible_h = if opts.max_height > 0.0 {
+        total_h.min(opts.max_height)
+    } else {
+        total_h
+    };
+
+    let phys_w = ((logical_w * scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
+    let phys_h = ((visible_h * scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
+    let effective_scale_x = phys_w as f32 / logical_w;
+    let effective_scale_y = phys_h as f32 / visible_h;
+    let eff_scale = effective_scale_x.min(effective_scale_y);
+
+    let bgra = with_factories(|fx| unsafe {
+        let bitmap = fx
+            .wic
+            .CreateBitmap(
+                phys_w,
+                phys_h,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnLoad,
+            )
+            .context("WICビットマップの作成に失敗")?;
+
+        let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            usage: D2D1_RENDER_TARGET_USAGE_NONE,
+            minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+        };
+        let rt: ID2D1RenderTarget = fx
+            .d2d
+            .CreateWicBitmapRenderTarget(&bitmap, &rt_props)
+            .context("D2Dレンダーターゲットの作成に失敗")?;
+        rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+
+        let stroke_round = fx
+            .d2d
+            .CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    ..Default::default()
+                },
+                None,
+            )
+            .context("StrokeStyle の作成に失敗")?;
+
+        let theme = &opts.theme;
+        let fmt_title = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size,
+            DWRITE_FONT_WEIGHT_SEMI_BOLD,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            false,
+        )?;
+        let fmt_label_center = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size - 0.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            false,
+        )?;
+        let fmt_label_left = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size - 0.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            false,
+        )?;
+        let fmt_group = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size - 1.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            false,
+        )?;
+        let fmt_value_center = make_text_format(
+            &fx.dwrite,
+            &theme.edit_font.family,
+            theme.edit_font.size,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            false,
+        )?;
+        let fmt_value_left = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size - 0.5,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            false,
+        )?;
+        let fmt_value_multi = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            theme.control_font.size - 1.0,
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            true,
+        )?;
+
+        let painter = Painter {
+            fx,
+            rt: &rt,
+            stroke_round: &stroke_round,
+            theme,
+            fmt_title,
+            fmt_label_center,
+            fmt_label_left,
+            fmt_group,
+            fmt_value_center,
+            fmt_value_left,
+            fmt_value_multi,
+            logical_w,
+            header_w: theme.item_header_width.min((logical_w * 0.34).max(60.0)),
+            show_header_icons: opts.show_header_icons,
+        };
+
+        rt.BeginDraw();
+        rt.Clear(Some(&Rgba { r: 0, g: 0, b: 0, a: 0 }.to_d2d()));
+        rt.SetTransform(&Matrix3x2 {
+            M11: eff_scale,
+            M12: 0.0,
+            M21: 0.0,
+            M22: eff_scale,
+            M31: 0.0,
+            M32: -opts.scroll_y * eff_scale,
+        });
+
+        let mut y = 0.0f32;
+        for (idx, card) in snapshot.cards.iter().enumerate() {
+            if idx > 0 {
+                y += CARD_GAP;
+            }
+            let ch = card_height(card);
+            painter.draw_card(card, y, ch)?;
+            y += ch;
+        }
+
+        rt.EndDraw(None, None).context("D2D EndDraw に失敗")?;
+
+        let stride = phys_w * 4;
+        let mut buf = vec![0u8; (stride * phys_h) as usize];
+        let rc = WICRect {
+            X: 0,
+            Y: 0,
+            Width: phys_w as i32,
+            Height: phys_h as i32,
+        };
+        bitmap
+            .CopyPixels(&rc, stride, &mut buf)
+            .context("WIC CopyPixels に失敗")?;
+        Ok(buf)
+    })?;
+
+    Ok(RenderedImage {
+        width: phys_w,
+        height: phys_h,
+        bgra,
+    })
+}
+
+fn make_text_format(
+    dwrite: &IDWriteFactory,
+    family: &str,
+    size: f32,
+    weight: windows::Win32::Graphics::DirectWrite::DWRITE_FONT_WEIGHT,
+    align: DWRITE_TEXT_ALIGNMENT,
+    multiline: bool,
+) -> Result<IDWriteTextFormat> {
+    let family_w = to_wide_null(family);
+    let fmt = unsafe {
+        dwrite
+            .CreateTextFormat(
+                PCWSTR(family_w.as_ptr()),
+                None,
+                weight,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size.max(8.0),
+                w!("ja-JP"),
+            )
+            .or_else(|_| {
+                dwrite.CreateTextFormat(
+                    w!("Yu Gothic UI"),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size.max(8.0),
+                    w!("ja-JP"),
+                )
+            })
+            .context("IDWriteTextFormat の作成に失敗")?
+    };
+    unsafe {
+        let _ = fmt.SetTextAlignment(align);
+        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = fmt.SetWordWrapping(if multiline {
+            DWRITE_WORD_WRAPPING_WRAP
+        } else {
+            DWRITE_WORD_WRAPPING_NO_WRAP
+        });
+        let trimming = DWRITE_TRIMMING {
+            granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+            delimiter: 0,
+            delimiterCount: 0,
+        };
+        if let Ok(ellipsis) = dwrite.CreateEllipsisTrimmingSign(&fmt) {
+            let _ = fmt.SetTrimming(&trimming, Some(&ellipsis));
+        }
+    }
+    Ok(fmt)
+}
+
+struct Painter<'a> {
+    fx: &'a Factories,
+    rt: &'a ID2D1RenderTarget,
+    stroke_round: &'a ID2D1StrokeStyle,
+    theme: &'a Theme,
+    fmt_title: IDWriteTextFormat,
+    fmt_label_center: IDWriteTextFormat,
+    fmt_label_left: IDWriteTextFormat,
+    fmt_group: IDWriteTextFormat,
+    fmt_value_center: IDWriteTextFormat,
+    fmt_value_left: IDWriteTextFormat,
+    fmt_value_multi: IDWriteTextFormat,
+    logical_w: f32,
+    header_w: f32,
+    show_header_icons: bool,
+}
+
+impl<'a> Painter<'a> {
+    fn brush(&self, color: Rgba) -> Result<ID2D1SolidColorBrush> {
+        unsafe {
+            self.rt
+                .CreateSolidColorBrush(&color.to_d2d(), None)
+                .context("CreateSolidColorBrush に失敗")
+        }
+    }
+
+    fn fill_rect(&self, x0: f32, y0: f32, x1: f32, y1: f32, color: Rgba) -> Result<()> {
+        let b = self.brush(color)?;
+        unsafe {
+            self.rt.FillRectangle(
+                &D2D_RECT_F {
+                    left: x0,
+                    top: y0,
+                    right: x1,
+                    bottom: y1,
+                },
+                &b,
+            );
+        }
+        Ok(())
+    }
+
+    fn stroke_rect(
+        &self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        color: Rgba,
+        width: f32,
+    ) -> Result<()> {
+        let b = self.brush(color)?;
+        unsafe {
+            self.rt.DrawRectangle(
+                &D2D_RECT_F {
+                    left: x0 + 0.5,
+                    top: y0 + 0.5,
+                    right: x1 - 0.5,
+                    bottom: y1 - 0.5,
+                },
+                &b,
+                width,
+                None,
+            );
+        }
+        Ok(())
+    }
+
+    fn draw_line(
+        &self,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        color: Rgba,
+        width: f32,
+        round: bool,
+    ) -> Result<()> {
+        let b = self.brush(color)?;
+        unsafe {
+            self.rt.DrawLine(
+                Vector2 { X: x0, Y: y0 },
+                Vector2 { X: x1, Y: y1 },
+                &b,
+                width,
+                if round { Some(self.stroke_round) } else { None },
+            );
+        }
+        Ok(())
+    }
+
+    fn draw_text(
+        &self,
+        text: &str,
+        fmt: &IDWriteTextFormat,
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        color: Rgba,
+    ) -> Result<()> {
+        if text.is_empty() || x1 <= x0 || y1 <= y0 {
+            return Ok(());
+        }
+        let wide = to_wide(text);
+        let b = self.brush(color)?;
+        unsafe {
+            if let Ok(layout) = self
+                .fx
+                .dwrite
+                .CreateTextLayout(&wide, fmt, (x1 - x0).max(1.0), (y1 - y0).max(1.0))
+            {
+                self.rt.DrawTextLayout(
+                    Vector2 { X: x0, Y: y0 },
+                    &layout,
+                    &b,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_poly(
+        &self,
+        pts: &[(f32, f32)],
+        closed: bool,
+        filled: bool,
+        color: Rgba,
+        stroke_w: f32,
+    ) -> Result<()> {
+        if pts.len() < 2 {
+            return Ok(());
+        }
+        let geom = unsafe {
+            self.fx
+                .d2d
+                .CreatePathGeometry()
+                .context("CreatePathGeometry に失敗")?
+        };
+        let sink = unsafe { geom.Open().context("PathGeometry::Open に失敗")? };
+        unsafe {
+            sink.BeginFigure(
+                Vector2 {
+                    X: pts[0].0,
+                    Y: pts[0].1,
+                },
+                if filled {
+                    D2D1_FIGURE_BEGIN_FILLED
+                } else {
+                    D2D1_FIGURE_BEGIN_HOLLOW
+                },
+            );
+            for &(px, py) in &pts[1..] {
+                sink.AddLine(Vector2 { X: px, Y: py });
+            }
+            sink.EndFigure(if closed {
+                D2D1_FIGURE_END_CLOSED
+            } else {
+                D2D1_FIGURE_END_OPEN
+            });
+            sink.Close().context("GeometrySink::Close に失敗")?;
+        }
+        let b = self.brush(color)?;
+        unsafe {
+            if filled {
+                self.rt.FillGeometry(&geom, &b, None);
+            } else {
+                self.rt
+                    .DrawGeometry(&geom, &b, stroke_w, Some(self.stroke_round));
+            }
+        }
+        Ok(())
+    }
+
+    fn draw_card(&self, card: &EffectCard, top: f32, height: f32) -> Result<()> {
+        let w = self.logical_w;
+        // カード本体背景
+        self.fill_rect(0.0, top, w, top + height, self.theme.panel_bg)?;
+        // ヘッダー背景
+        self.fill_rect(0.0, top, w, top + HEADER_HEIGHT, self.theme.header_bg)?;
+
+        let text_col = if card.enabled {
+            self.theme.text
+        } else {
+            self.theme.text_disable
+        };
+        let muted = self.theme.text_disable;
+
+        // 左端の開閉 ▼
+        let cy = top + HEADER_HEIGHT * 0.5;
+        self.draw_poly(
+            &[(5.5, cy - 2.5), (12.5, cy - 2.5), (9.0, cy + 3.5)],
+            true,
+            true,
+            Rgba::from_hex(0x3a3a3a),
+            1.0,
+        )?;
+
+        // タイトル
+        let title_right = if self.show_header_icons {
+            w - 118.0
+        } else {
+            w - 10.0
+        };
+        self.draw_text(
+            &card.title,
+            &self.fmt_title,
+            22.0,
+            top,
+            title_right,
+            top + HEADER_HEIGHT,
+            text_col,
+        )?;
+
+        // 右側ヘッダーアイコン 5 個（リンク・メニュー・リセット・鍵・チェック）
+        if self.show_header_icons {
+            self.draw_header_icons(top, card.enabled, card.locked)?;
+        }
+
+        // 各行
+        let mut y = top + HEADER_HEIGHT;
+        for (i, row) in card.rows.iter().enumerate() {
+            let rh = row_height(row);
+            // 交互にうっすら帯を付けず、添付画像通りチェックボックス行の最後の行だけ控えめなハイライト無しで整列
+            let _ = i;
+            self.draw_row(row, y, rh, card.enabled, muted)?;
+            y += rh;
+        }
+
+        // カード外枠（控えめな 1px 枠）
+        self.stroke_rect(0.0, top, w, top + height, self.theme.window_border, 1.0)?;
+        Ok(())
+    }
+
+    fn draw_header_icons(&self, top: f32, enabled: bool, locked: bool) -> Result<()> {
+        let cy = top + HEADER_HEIGHT * 0.5;
+        let bright = self.theme.text;
+        let dim = self.theme.text_disable;
+
+        // 1. 有効/無効チェックボックス (右端)
+        let cx = self.logical_w - 22.0;
+        let cb_top = cy - 7.5;
+        self.fill_rect(cx, cb_top, cx + 15.0, cb_top + 15.0, self.theme.button_body)?;
+        self.stroke_rect(cx, cb_top, cx + 15.0, cb_top + 15.0, self.theme.border, 1.0)?;
+        if enabled {
+            self.draw_checkmark(cx + 2.5, cb_top + 2.5, 10.0, bright, 1.8)?;
+        }
+
+        // 2. 鍵アイコン
+        let lx = cx - 21.0;
+        let lock_col = if locked { bright } else { dim };
+        self.fill_rect(lx + 1.5, cy - 0.5, lx + 10.5, cy + 5.5, lock_col)?;
+        let geom = unsafe { self.fx.d2d.CreatePathGeometry()? };
+        let sink = unsafe { geom.Open()? };
+        unsafe {
+            sink.BeginFigure(Vector2 { X: lx + 3.0, Y: cy - 0.5 }, D2D1_FIGURE_BEGIN_HOLLOW);
+            sink.AddBezier(&D2D1_BEZIER_SEGMENT {
+                point1: Vector2 { X: lx + 3.0, Y: cy - 6.0 },
+                point2: Vector2 { X: lx + 9.0, Y: cy - 6.0 },
+                point3: Vector2 { X: lx + 9.0, Y: cy - 0.5 },
+            });
+            sink.EndFigure(D2D1_FIGURE_END_OPEN);
+            sink.Close()?;
+            let b = self.brush(lock_col)?;
+            self.rt.DrawGeometry(&geom, &b, 1.4, None);
+        }
+
+        // 3. リセット（円弧矢印風）
+        let rx = lx - 22.0;
+        let arc_pts = [
+            (rx + 2.0, cy - 1.0),
+            (rx + 3.5, cy - 4.0),
+            (rx + 7.5, cy - 4.5),
+            (rx + 10.0, cy - 2.0),
+        ];
+        self.draw_poly(&arc_pts, false, false, bright, 1.5)?;
+        self.draw_poly(
+            &[(rx + 10.5, cy - 5.0), (rx + 10.5, cy - 0.8), (rx + 6.5, cy - 1.0)],
+            true,
+            true,
+            bright,
+            1.0,
+        )?;
+        let arc_pts2 = [
+            (rx + 10.0, cy + 1.0),
+            (rx + 8.5, cy + 4.0),
+            (rx + 4.5, cy + 4.5),
+            (rx + 2.0, cy + 2.0),
+        ];
+        self.draw_poly(&arc_pts2, false, false, bright, 1.5)?;
+        self.draw_poly(
+            &[(rx + 1.5, cy + 5.0), (rx + 1.5, cy + 0.8), (rx + 5.5, cy + 1.0)],
+            true,
+            true,
+            bright,
+            1.0,
+        )?;
+
+        // 4. メニュー（箇条書き 3 行）
+        let mx = rx - 22.0;
+        for row_i in -1..=1 {
+            let yy = cy + (row_i as f32) * 3.8;
+            self.fill_rect(mx, yy - 0.9, mx + 1.9, yy + 0.9, bright)?;
+            self.draw_line(mx + 3.8, yy, mx + 11.5, yy, bright, 1.5, true)?;
+        }
+
+        // 5. リンク（斜め鎖 2 輪）
+        let kx = mx - 21.0;
+        let link_cx = kx + 6.0;
+        let prev_xf = unsafe {
+            let mut xf = Matrix3x2::identity();
+            self.rt.GetTransform(&mut xf);
+            xf
+        };
+        let rot = Matrix3x2 {
+            M11: 0.70710677,
+            M12: -0.70710677,
+            M21: 0.70710677,
+            M22: 0.70710677,
+            M31: link_cx - 0.70710677 * link_cx - 0.70710677 * cy,
+            M32: cy + 0.70710677 * link_cx - 0.70710677 * cy,
+        };
+        let rot_xf = Matrix3x2 {
+            M11: rot.M11 * prev_xf.M11,
+            M12: rot.M12 * prev_xf.M22,
+            M21: rot.M21 * prev_xf.M11,
+            M22: rot.M22 * prev_xf.M22,
+            M31: rot.M31 * prev_xf.M11 + prev_xf.M31,
+            M32: rot.M32 * prev_xf.M22 + prev_xf.M32,
+        };
+        let b = self.brush(bright)?;
+        unsafe {
+            self.rt.SetTransform(&rot_xf);
+            let left_link = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: link_cx - 6.0,
+                    top: cy - 2.3,
+                    right: link_cx + 0.8,
+                    bottom: cy + 2.3,
+                },
+                radiusX: 2.2,
+                radiusY: 2.2,
+            };
+            let right_link = windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: link_cx - 0.8,
+                    top: cy - 2.3,
+                    right: link_cx + 6.0,
+                    bottom: cy + 2.3,
+                },
+                radiusX: 2.2,
+                radiusY: 2.2,
+            };
+            self.rt.DrawRoundedRectangle(&left_link, &b, 1.35, None);
+            self.rt.DrawRoundedRectangle(&right_link, &b, 1.35, None);
+            self.rt.SetTransform(&prev_xf);
+        }
+        Ok(())
+    }
+
+    fn draw_checkmark(
+        &self,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Rgba,
+        stroke_w: f32,
+    ) -> Result<()> {
+        self.draw_poly(
+            &[
+                (x, y + size * 0.52),
+                (x + size * 0.36, y + size * 0.88),
+                (x + size, y + size * 0.14),
+            ],
+            false,
+            false,
+            color,
+            stroke_w,
+        )
+    }
+
+    fn draw_row(
+        &self,
+        row: &UiRow,
+        y: f32,
+        rh: f32,
+        card_enabled: bool,
+        muted: Rgba,
+    ) -> Result<()> {
+        let text_col = if card_enabled {
+            self.theme.text
+        } else {
+            muted
+        };
+        let pad_x = 12.0;
+        let btn_x0 = pad_x;
+        let btn_x1 = btn_x0 + self.header_w;
+        let ctrl_y0 = y + CTRL_PAD_Y;
+        let ctrl_y1 = y + rh - CTRL_PAD_Y;
+        let ctrl_cy = (ctrl_y0 + ctrl_y1) * 0.5;
+        let right_x1 = self.logical_w - 10.0;
+
+        match row {
+            UiRow::GroupHeader { label } => {
+                self.draw_line(
+                    pad_x,
+                    y + 0.5,
+                    right_x1,
+                    y + 0.5,
+                    self.theme.grouping_sep,
+                    1.0,
+                    false,
+                )?;
+                let gy = y + rh * 0.5 + 1.0;
+                self.draw_poly(
+                    &[
+                        (pad_x + 12.0, gy - 2.0),
+                        (pad_x + 15.5, gy + 2.0),
+                        (pad_x + 19.0, gy - 2.0),
+                    ],
+                    false,
+                    false,
+                    muted,
+                    1.4,
+                )?;
+                self.draw_text(
+                    label,
+                    &self.fmt_group,
+                    pad_x + 28.0,
+                    y + 1.0,
+                    right_x1,
+                    y + rh,
+                    muted,
+                )?;
+            }
+            UiRow::Separator { label } => {
+                let sy = y + rh * 0.5;
+                if label.is_empty() {
+                    self.draw_line(pad_x, sy, right_x1, sy, self.theme.grouping_sep, 1.0, false)?;
+                } else {
+                    let lw = (label.chars().count() as f32 * 9.5 + 8.0).min(self.logical_w * 0.5);
+                    self.draw_text(label, &self.fmt_group, pad_x, y, pad_x + lw, y + rh, muted)?;
+                    self.draw_line(
+                        pad_x + lw + 4.0,
+                        sy,
+                        right_x1,
+                        sy,
+                        self.theme.grouping_sep,
+                        1.0,
+                        false,
+                    )?;
+                }
+            }
+            UiRow::Track {
+                label,
+                formatted,
+                norm_pos,
+                has_motion,
+                ..
+            } => {
+                // 左ラベルボタン（AviUtl2 のトラックバー項目ボタン）
+                let btn_border = if *has_motion {
+                    self.theme.slider_cursor
+                } else {
+                    self.theme.border
+                };
+                self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
+                self.stroke_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, btn_border, 1.0)?;
+                self.draw_text(
+                    label,
+                    &self.fmt_label_center,
+                    btn_x0 + 3.0,
+                    ctrl_y0,
+                    btn_x1 - 3.0,
+                    ctrl_y1,
+                    text_col,
+                )?;
+
+                // スライダーバー本体
+                let bar_x0 = btn_x1 + 10.0;
+                let bar_x1 = right_x1 - 24.0;
+                if bar_x1 > bar_x0 + 20.0 {
+                    self.fill_rect(bar_x0, ctrl_y0, bar_x1, ctrl_y1, self.theme.track_bg)?;
+                    // 上下枠線
+                    self.draw_line(
+                        bar_x0,
+                        ctrl_y0 + 0.5,
+                        bar_x1,
+                        ctrl_y0 + 0.5,
+                        self.theme.track_border,
+                        1.0,
+                        false,
+                    )?;
+                    self.draw_line(
+                        bar_x0,
+                        ctrl_y1 - 0.5,
+                        bar_x1,
+                        ctrl_y1 - 0.5,
+                        self.theme.track_border,
+                        1.0,
+                        false,
+                    )?;
+                    // 左右二重縦線 ||
+                    for dx in [0.5f32, 3.5] {
+                        self.draw_line(
+                            bar_x0 + dx,
+                            ctrl_y0,
+                            bar_x0 + dx,
+                            ctrl_y1,
+                            self.theme.border,
+                            1.0,
+                            false,
+                        )?;
+                        self.draw_line(
+                            bar_x1 - dx,
+                            ctrl_y0,
+                            bar_x1 - dx,
+                            ctrl_y1,
+                            self.theme.border,
+                            1.0,
+                            false,
+                        )?;
+                    }
+
+                    // つまみバー
+                    let inner_x0 = bar_x0 + 5.0;
+                    let inner_x1 = bar_x1 - 5.0;
+                    let t = norm_pos.clamp(0.0, 1.0);
+                    let thumb_x = inner_x0 + (inner_x1 - inner_x0) * t;
+                    let thumb_col = if *has_motion {
+                        self.theme.slider_cursor
+                    } else {
+                        self.theme.thumb_body
+                    };
+                    self.fill_rect(
+                        thumb_x - 2.0,
+                        ctrl_y0 + 1.0,
+                        thumb_x + 2.0,
+                        ctrl_y1 - 1.0,
+                        thumb_col,
+                    )?;
+
+                    // 中央数値（読みやすいようわずかな黒縁なしでも Consola でくっきり表示）
+                    self.draw_text(
+                        formatted,
+                        &self.fmt_value_center,
+                        bar_x0 + 4.0,
+                        ctrl_y0,
+                        bar_x1 - 4.0,
+                        ctrl_y1,
+                        text_col,
+                    )?;
+                }
+
+                // 右端 < > 微調整ボタン（グレー三角）
+                let arrow_col = Rgba::from_hex(0x454545);
+                let ax = right_x1 - 15.0;
+                self.draw_poly(
+                    &[(ax, ctrl_cy), (ax + 5.0, ctrl_cy - 4.5), (ax + 5.0, ctrl_cy + 4.5)],
+                    true,
+                    true,
+                    arrow_col,
+                    1.0,
+                )?;
+                let bx = right_x1 - 2.0;
+                self.draw_poly(
+                    &[(bx, ctrl_cy), (bx - 5.0, ctrl_cy - 4.5), (bx - 5.0, ctrl_cy + 4.5)],
+                    true,
+                    true,
+                    arrow_col,
+                    1.0,
+                )?;
+            }
+            UiRow::Select { label, value } => {
+                // 左ラベル（枠なし・中央揃え）
+                self.draw_text(
+                    label,
+                    &self.fmt_label_center,
+                    btn_x0,
+                    ctrl_y0,
+                    btn_x1,
+                    ctrl_y1,
+                    text_col,
+                )?;
+                // 右ドロップダウンボックス
+                let box_x0 = btn_x1 + 10.0;
+                let box_x1 = right_x1;
+                self.fill_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.button_body)?;
+                self.stroke_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.border, 1.0)?;
+                self.draw_text(
+                    value,
+                    &self.fmt_value_left,
+                    box_x0 + 6.0,
+                    ctrl_y0,
+                    box_x1 - 20.0,
+                    ctrl_y1,
+                    text_col,
+                )?;
+                // 右端 ▼
+                let dx = box_x1 - 11.0;
+                self.draw_poly(
+                    &[
+                        (dx - 4.0, ctrl_cy - 2.0),
+                        (dx + 4.0, ctrl_cy - 2.0),
+                        (dx, ctrl_cy + 3.0),
+                    ],
+                    true,
+                    true,
+                    text_col,
+                    1.0,
+                )?;
+            }
+            UiRow::Check { label, checked } => {
+                let sz = 20.0;
+                let cx0 = pad_x + 1.0;
+                let cy0 = y + (rh - sz) * 0.5;
+                self.fill_rect(cx0, cy0, cx0 + sz, cy0 + sz, self.theme.button_body)?;
+                self.stroke_rect(cx0, cy0, cx0 + sz, cy0 + sz, self.theme.border, 1.0)?;
+                if *checked {
+                    self.draw_checkmark(cx0 + 4.0, cy0 + 4.5, 11.5, text_col, 2.2)?;
+                }
+                self.draw_text(
+                    label,
+                    &self.fmt_label_left,
+                    cx0 + sz + 14.0,
+                    y,
+                    right_x1,
+                    y + rh,
+                    text_col,
+                )?;
+            }
+            UiRow::Color { label, hex, rgba } => {
+                self.draw_text(
+                    label,
+                    &self.fmt_label_center,
+                    btn_x0,
+                    ctrl_y0,
+                    btn_x1,
+                    ctrl_y1,
+                    text_col,
+                )?;
+                let box_x0 = btn_x1 + 10.0;
+                let box_x1 = right_x1;
+                self.fill_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.button_body)?;
+                self.stroke_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.border, 1.0)?;
+                let sw_x0 = box_x0 + 3.0;
+                let sw_y0 = ctrl_y0 + 3.0;
+                let sw_x1 = sw_x0 + 26.0;
+                let sw_y1 = ctrl_y1 - 3.0;
+                if let Some([r, g, b, a]) = rgba {
+                    self.fill_rect(sw_x0, sw_y0, sw_x1, sw_y1, Rgba { r: *r, g: *g, b: *b, a: *a })?;
+                } else {
+                    self.fill_rect(sw_x0, sw_y0, sw_x1, sw_y1, Rgba::from_hex(0x2a2a2a))?;
+                    self.draw_line(sw_x0, sw_y1, sw_x1, sw_y0, Rgba::from_hex(0xc04040), 1.3, false)?;
+                }
+                self.stroke_rect(sw_x0, sw_y0, sw_x1, sw_y1, self.theme.border, 1.0)?;
+                self.draw_text(
+                    hex,
+                    &self.fmt_value_left,
+                    sw_x1 + 8.0,
+                    ctrl_y0,
+                    box_x1 - 6.0,
+                    ctrl_y1,
+                    text_col,
+                )?;
+            }
+            UiRow::Text {
+                label,
+                value,
+                multiline,
+            } => {
+                self.draw_text(
+                    label,
+                    &self.fmt_label_center,
+                    btn_x0,
+                    y + 2.0,
+                    btn_x1,
+                    y + rh - 2.0,
+                    text_col,
+                )?;
+                let box_x0 = btn_x1 + 10.0;
+                let box_x1 = right_x1;
+                self.fill_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.track_bg)?;
+                self.stroke_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.border, 1.0)?;
+                let fmt = if *multiline {
+                    &self.fmt_value_multi
+                } else {
+                    &self.fmt_value_left
+                };
+                self.draw_text(
+                    value,
+                    fmt,
+                    box_x0 + 6.0,
+                    ctrl_y0 + 1.0,
+                    box_x1 - 6.0,
+                    ctrl_y1 - 1.0,
+                    text_col,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspector::{EffectCard, ObjectFlags, ObjectSnapshot, UiRow};
+
+    #[test]
+    fn renders_framebuffer_mockup_png() {
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "フレームバッファ [基本出力]".to_string(),
+                effect_names: vec!["フレームバッファ".to_string(), "基本出力".to_string()],
+                effect_ids: vec![1, 2],
+                enabled: true,
+                locked: false,
+                is_io_merged: true,
+                rows: vec![
+                    UiRow::GroupHeader {
+                        label: "描画".to_string(),
+                    },
+                    UiRow::Track {
+                        label: "X".to_string(),
+                        value: 0.0,
+                        formatted: "0".to_string(),
+                        norm_pos: 0.5,
+                        has_motion: false,
+                        motion_mode: None,
+                        min: -2000.0,
+                        max: 2000.0,
+                    },
+                    UiRow::Track {
+                        label: "Y".to_string(),
+                        value: 0.0,
+                        formatted: "0".to_string(),
+                        norm_pos: 0.5,
+                        has_motion: false,
+                        motion_mode: None,
+                        min: -2000.0,
+                        max: 2000.0,
+                    },
+                    UiRow::Track {
+                        label: "拡大率".to_string(),
+                        value: 100.0,
+                        formatted: "100.000".to_string(),
+                        norm_pos: 0.2,
+                        has_motion: false,
+                        motion_mode: None,
+                        min: 0.0,
+                        max: 500.0,
+                    },
+                    UiRow::Track {
+                        label: "透明度".to_string(),
+                        value: 0.0,
+                        formatted: "0.00".to_string(),
+                        norm_pos: 0.0,
+                        has_motion: false,
+                        motion_mode: None,
+                        min: 0.0,
+                        max: 100.0,
+                    },
+                    UiRow::Select {
+                        label: "合成モード".to_string(),
+                        value: "通常".to_string(),
+                    },
+                    UiRow::GroupHeader {
+                        label: "フレームバッファ".to_string(),
+                    },
+                    UiRow::Check {
+                        label: "アルファチャンネルを維持".to_string(),
+                        checked: true,
+                    },
+                    UiRow::Check {
+                        label: "フレームバッファをクリア".to_string(),
+                        checked: false,
+                    },
+                ],
+            }],
+        };
+
+        let opts = RenderOptions {
+            panel_width: 390.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            theme: Theme::dark(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("render failed");
+        assert!(img.width > 0 && img.height > 0);
+        assert_eq!(img.bgra.len(), (img.width * img.height * 4) as usize);
+
+        // BGRA -> RGBA に変換して保存
+        let mut rgba = vec![0u8; img.bgra.len()];
+        for (dst, src) in rgba.chunks_exact_mut(4).zip(img.bgra.chunks_exact(4)) {
+            dst[0] = src[2];
+            dst[1] = src[1];
+            dst[2] = src[0];
+            dst[3] = src[3];
+        }
+        let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample_panel.png");
+        image::save_buffer(&out_path, &rgba, img.width, img.height, image::ColorType::Rgba8)
+            .expect("save sample_panel.png failed");
+    }
+}

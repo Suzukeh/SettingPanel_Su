@@ -1,0 +1,137 @@
+--information:エフェクト設定表示_Su v0.1.0 by Suzuke
+--label:情報
+
+--select@display_mode:表示方法=0,パネルのみ=0,元画像に重ねる=1,元画像の右=2,元画像の下=3
+--track@offset_x:Xオフセット,-2000,2000,0,1
+--track@offset_y:Yオフセット,-2000,2000,0,1
+--track@gap:間隔,0,400,24,1
+--hide@gap:display_mode<2
+--check@exclude_self:自身を一覧から除外,true
+--check@hide_on_save:動画出力時は非表示,false
+
+--group:表示絞り込み,true
+--track@effect_index:エフェクト番号,0,50,0,1,全て
+--string@effect_filter:エフェクト名フィルタ,""
+--check@show_io:入出力を表示,true
+--check@merge_io:入出力を統合表示,true
+--check@show_disabled:無効エフェクトを表示,true
+--check@show_header_icons:ヘッダーアイコン表示,true
+--group
+
+--group:レイアウト・外観,true
+--track@panel_width:パネル幅,220,1600,390,1
+--track@ui_scale:UI倍率,0.5,4.0,2.0,0.1
+--track@max_height:最大高さ,0,4096,0,1,制限なし
+--track@scroll_y:スクロールY,0,4000,0,1
+--track@bg_alpha:背景不透明度,0,100,100,1
+--select@theme_mode:テーマ=0,AviUtl2連動=0,ダーク=1,標準=2,カスタム=3
+--group
+
+--group:カスタム配色,false
+--color@col_bg:ヘッダー背景色,0x141414
+--color@col_panel:パネル背景色,0x1b1b1b
+--color@col_border:枠線色,0x555555
+--color@col_text:文字色,0xffffff
+--color@col_accent:アクセント色,0xb88070
+--group
+
+if hide_on_save and obj.getinfo("saving") then
+    return
+end
+
+local ok, mod = pcall(obj.module, "effect_inspector_Su")
+if not ok or type(mod) ~= "table" or type(mod.render_panel) ~= "function" then
+    return
+end
+
+local opts = {
+    effect_index = math.floor(effect_index),
+    effect_filter = effect_filter or "",
+    show_io = show_io,
+    merge_io = merge_io,
+    show_disabled = show_disabled,
+    show_header_icons = show_header_icons,
+    panel_width = panel_width,
+    ui_scale = ui_scale,
+    max_height = max_height,
+    scroll_y = scroll_y,
+    bg_alpha = bg_alpha,
+    theme_mode = theme_mode,
+    col_bg = col_bg,
+    col_panel = col_panel,
+    col_border = col_border,
+    col_text = col_text,
+    col_accent = col_accent,
+}
+
+local self_eid = exclude_self and obj.effect_id or 0
+local scene_frame = obj.frame_s + obj.frame
+local w, h, token = mod.render_panel(obj.layer, scene_frame, obj.frame_s, obj.id, self_eid, opts)
+if not w or w <= 0 or h <= 0 or not token or token <= 0 then
+    return
+end
+
+if display_mode == 0 then
+    obj.clearbuffer("object", w, h)
+    local dst, dw, dh = obj.getpixeldata("object", "bgra")
+    if dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh) then
+        obj.putpixeldata("object", dst, dw, dh, "bgra")
+    end
+    return
+end
+
+local ow, oh = obj.w, obj.h
+local orig_ox, orig_oy, orig_oz = obj.ox, obj.oy, obj.oz
+local orig_cx, orig_cy, orig_cz = obj.cx, obj.cy, obj.cz
+local orig_rx, orig_ry, orig_rz = obj.rx, obj.ry, obj.rz
+local orig_sx, orig_sy, orig_sz = obj.sx, obj.sy, obj.sz
+local orig_alpha = obj.alpha
+
+obj.copybuffer("cache:EffectInspector_Su_orig", "object")
+obj.clearbuffer("cache:EffectInspector_Su_panel", w, h)
+local dst, dw, dh = obj.getpixeldata("cache:EffectInspector_Su_panel", "bgra")
+if not (dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh)) then
+    obj.copybuffer("object", "cache:EffectInspector_Su_orig")
+    return
+end
+obj.putpixeldata("cache:EffectInspector_Su_panel", dst, dw, dh, "bgra")
+
+-- 元画像とパネルの相対位置を計算して tempbuffer へ合成（フレームバッファへ直接 draw しない）
+local px, py
+if display_mode == 1 then
+    px, py = offset_x, offset_y
+elseif display_mode == 2 then
+    px = ow * 0.5 + gap + w * 0.5 + offset_x
+    py = offset_y
+else
+    px = offset_x
+    py = oh * 0.5 + gap + h * 0.5 + offset_y
+end
+
+local min_x = math.min(-ow * 0.5, px - w * 0.5)
+local max_x = math.max(ow * 0.5, px + w * 0.5)
+local min_y = math.min(-oh * 0.5, py - h * 0.5)
+local max_y = math.max(oh * 0.5, py + h * 0.5)
+local cw = math.max(1, math.ceil(max_x - min_x))
+local ch = math.max(1, math.ceil(max_y - min_y))
+local mid_x = (min_x + max_x) * 0.5
+local mid_y = (min_y + max_y) * 0.5
+
+obj.setoption("drawtarget", "tempbuffer", cw, ch)
+obj.clearbuffer("tempbuffer")
+
+obj.copybuffer("object", "cache:EffectInspector_Su_orig")
+obj.draw(-mid_x, -mid_y, 0, 1, 1, 0, 0, 0)
+
+obj.copybuffer("object", "cache:EffectInspector_Su_panel")
+obj.draw(px - mid_x, py - mid_y, 0, 1, 1, 0, 0, 0)
+
+obj.setoption("drawtarget", "framebuffer")
+obj.copybuffer("object", "tempbuffer")
+obj.ox, obj.oy, obj.oz = orig_ox, orig_oy, orig_oz
+obj.cx = orig_cx - mid_x
+obj.cy = orig_cy - mid_y
+obj.cz = orig_cz
+obj.rx, obj.ry, obj.rz = orig_rx, orig_ry, orig_rz
+obj.sx, obj.sy, obj.sz = orig_sx, orig_sy, orig_sz
+obj.alpha = orig_alpha

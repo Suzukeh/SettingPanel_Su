@@ -1,0 +1,9 @@
+dist/
+build/
+plugin-src/target/
+plugin-src/.cargo/
+plugin-src/sample_panel.png
+.aviutl2-cli/
+output_live/
+__pycache__/
+*.pyc

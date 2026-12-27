@@ -1,0 +1,6 @@
+*.obj2 text eol=crlf
+*.anm2 text eol=crlf
+*.png binary
+*.gif binary
+*.aux2 binary
+*.zip binary
