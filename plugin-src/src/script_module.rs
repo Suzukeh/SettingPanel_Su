@@ -6,7 +6,7 @@ use std::sync::{
 use aviutl2::module::{ScriptModuleCallHandle, ScriptModuleFunctions};
 
 use crate::inspector::{InspectOptions, get_effect_names, inspect_object};
-use crate::renderer::{RenderOptions, render_snapshot};
+use crate::renderer::{RenderOptions, TrackDisplayMode, render_snapshot};
 use crate::style::{CustomColors, Theme, ThemeMode};
 
 const MAX_STORED_PANELS: usize = 32;
@@ -100,6 +100,9 @@ fn parse_opts(params: &ScriptModuleCallHandle, index: usize) -> (InspectOptions,
         }
         if let Ok(v) = params.get_param_table_int(index, "theme_mode") {
             theme_mode = ThemeMode::from_i32(v);
+        }
+        if let Ok(v) = params.get_param_table_int(index, "track_display") {
+            render.track_display = TrackDisplayMode::from_i32(v);
         }
         if let Ok(v) = params.get_param_table_int(index, "col_bg")
             && v >= 0

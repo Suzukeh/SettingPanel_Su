@@ -38,16 +38,40 @@ fn ensure_script_ranges() -> Option<RangeMap> {
     Some(map)
 }
 
-pub fn resolve_range(effect_name: &str, item_name: &str, value: f64) -> (f64, f64, f32) {
-    let (min, max) = lookup_script_range(effect_name, item_name)
-        .or_else(|| lookup_builtin_range(effect_name, item_name))
-        .unwrap_or_else(|| guess_range(value));
+pub fn normalize(value: f64, min: f64, max: f64) -> f32 {
     let span = max - min;
-    let norm = if span.abs() <= f64::EPSILON || !value.is_finite() {
+    if span.abs() <= f64::EPSILON || !value.is_finite() {
         0.5
     } else {
         ((value - min) / span).clamp(0.0, 1.0) as f32
-    };
+    }
+}
+
+pub fn resolve_range_bounds(effect_name: &str, item_name: &str, samples: &[f64]) -> (f64, f64) {
+    lookup_script_range(effect_name, item_name)
+        .or_else(|| lookup_builtin_range(effect_name, item_name))
+        .unwrap_or_else(|| {
+            let mut max_abs = 0.0f64;
+            let mut has_neg = false;
+            for &s in samples {
+                if s.is_finite() {
+                    if s < 0.0 {
+                        has_neg = true;
+                    }
+                    let a = s.abs();
+                    if a > max_abs {
+                        max_abs = a;
+                    }
+                }
+            }
+            let probe = if has_neg { -max_abs } else { max_abs };
+            guess_range(probe)
+        })
+}
+
+pub fn resolve_range(effect_name: &str, item_name: &str, value: f64) -> (f64, f64, f32) {
+    let (min, max) = resolve_range_bounds(effect_name, item_name, &[value]);
+    let norm = normalize(value, min, max);
     (min, max, norm)
 }
 

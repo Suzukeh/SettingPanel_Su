@@ -116,6 +116,9 @@ pub struct ObjectSnapshot {
     pub frame_start: usize,
     pub frame_end: usize,
     pub scene_frame: f64,
+    pub section_count: usize,
+    pub current_section: usize,
+    pub section_frames: Vec<usize>,
     pub flags: ObjectFlags,
     pub cards: Vec<EffectCard>,
 }
@@ -147,6 +150,14 @@ pub enum UiRow {
         norm_pos: f32,
         has_motion: bool,
         motion_mode: Option<String>,
+        timecontrol: bool,
+        twopoint: bool,
+        start_value: f64,
+        end_value: f64,
+        start_formatted: String,
+        end_formatted: String,
+        start_norm_pos: f32,
+        end_norm_pos: f32,
         min: f64,
         max: f64,
     },
@@ -249,6 +260,131 @@ pub fn parse_object_alias(alias: &str) -> Vec<AliasSection> {
         sections.push(sec);
     }
     sections
+}
+
+/// トラックバーのエイリアス文字列先頭からキーフレーム数値配列を抽出する。
+/// 例: "100.0,20.0,80.0,0.0,直線移動(時間制御),0" -> [100.0, 20.0, 80.0, 0.0]
+pub fn parse_track_keyframes(raw: &str) -> Vec<f64> {
+    let mut vals = Vec::new();
+    for tok in raw.split(',') {
+        let s = tok.trim();
+        if s.is_empty() {
+            break;
+        }
+        match s.parse::<f64>() {
+            Ok(v) if v.is_finite() => vals.push(v),
+            _ => break,
+        }
+    }
+    vals
+}
+
+/// 現在フレームが属する中間点区間インデックスと始端/終端フレームを返す。
+pub fn resolve_active_section(
+    section_frames: &[usize],
+    frame_end: usize,
+    scene_frame: f64,
+) -> (usize, usize, usize) {
+    if section_frames.is_empty() {
+        return (0, 0, frame_end);
+    }
+    let f = scene_frame.floor().max(0.0) as usize;
+    let last_idx = section_frames.len() - 1;
+    let mut sec_idx = 0usize;
+    for (i, &start) in section_frames.iter().enumerate() {
+        if f >= start {
+            sec_idx = i;
+        } else {
+            break;
+        }
+    }
+    let sec_start = section_frames[sec_idx];
+    let sec_end = if sec_idx < last_idx {
+        section_frames[sec_idx + 1]
+    } else {
+        frame_end
+    };
+    (sec_idx, sec_start, sec_end)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SectionContext {
+    current_section: usize,
+    sec_start: usize,
+    sec_end: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_track_row(
+    read_section: &ReadSection,
+    eff: aviutl2::generic::EffectHandle,
+    effect_name: &str,
+    item_name: &str,
+    raw_str: Option<&str>,
+    val: f64,
+    scene_frame: f64,
+    sec: SectionContext,
+) -> UiRow {
+    let _ = scene_frame;
+    let track_info = read_section.get_effect_track_info(eff, item_name).ok();
+    let motion_mode = track_info.as_ref().and_then(|i| i.mode.clone());
+    let has_motion = motion_mode.is_some();
+    let timecontrol = track_info.as_ref().is_some_and(|i| i.timecontrol)
+        || motion_mode
+            .as_deref()
+            .is_some_and(|m| m.contains("時間制御"));
+    let twopoint = track_info.as_ref().is_some_and(|i| i.twopoint);
+
+    let (start_value, end_value) = if has_motion {
+        let kfs = raw_str.map(parse_track_keyframes).unwrap_or_default();
+        if kfs.len() >= 2 {
+            if twopoint || kfs.len() == 2 {
+                (kfs[0], kfs[1])
+            } else {
+                let s = sec.current_section.min(kfs.len() - 2);
+                (kfs[s], kfs[s + 1])
+            }
+        } else {
+            let sv = read_section
+                .get_effect_track_value(eff, item_name, sec.sec_start as f64)
+                .unwrap_or(val);
+            let ev = read_section
+                .get_effect_track_value(eff, item_name, sec.sec_end as f64)
+                .unwrap_or(val);
+            (sv, ev)
+        }
+    } else {
+        (val, val)
+    };
+
+    let decimals = decimal_places_from_alias(raw_str);
+    let formatted = format_track_value(val, decimals);
+    let start_formatted = format_track_value(start_value, decimals);
+    let end_formatted = format_track_value(end_value, decimals);
+    let (min, max) =
+        crate::ranges::resolve_range_bounds(effect_name, item_name, &[val, start_value, end_value]);
+    let norm_pos = crate::ranges::normalize(val, min, max);
+    let start_norm_pos = crate::ranges::normalize(start_value, min, max);
+    let end_norm_pos = crate::ranges::normalize(end_value, min, max);
+
+    UiRow::Track {
+        label: item_name.to_string(),
+        value: val,
+        formatted,
+        norm_pos,
+        has_motion,
+        motion_mode,
+        timecontrol,
+        twopoint,
+        start_value,
+        end_value,
+        start_formatted,
+        end_formatted,
+        start_norm_pos,
+        end_norm_pos,
+        min,
+        max,
+    }
 }
 
 /// エイリアス文字列のトラックバー値（例: "100.000", "0.00,10.00,直線移動"）から小数点桁数を取得する。
@@ -475,6 +611,21 @@ pub fn inspect_object(
         .map(|s| parse_object_alias(&s))
         .unwrap_or_default();
 
+    let mut section_frames = read_section
+        .get_object_section_frames(obj_handle)
+        .unwrap_or_default();
+    if section_frames.is_empty() {
+        section_frames.push(frame_start);
+    }
+    let section_count = section_frames.len();
+    let (current_section, sec_start, sec_end) =
+        resolve_active_section(&section_frames, frame_end, scene_frame);
+    let sec_ctx = SectionContext {
+        current_section,
+        sec_start,
+        sec_end,
+    };
+
     let effects = read_section.get_effects(obj_handle).ok()?;
     let total = effects.len();
     let frame_usize = scene_frame.floor().max(0.0) as usize;
@@ -510,6 +661,7 @@ pub fn inspect_object(
             alias,
             scene_frame,
             frame_usize,
+            sec_ctx,
         );
         raw_effects.push(RawEffect {
             name,
@@ -632,6 +784,9 @@ pub fn inspect_object(
         frame_start,
         frame_end,
         scene_frame,
+        section_count,
+        current_section,
+        section_frames,
         flags,
         cards,
     })
@@ -644,9 +799,18 @@ fn build_effect_rows(
     alias: Option<&AliasSection>,
     scene_frame: f64,
     scene_frame_usize: usize,
+    sec: SectionContext,
 ) -> Vec<UiRow> {
     let Some(items_meta) = lookup_effect_items(effect_name) else {
-        return build_rows_from_alias(read_section, eff, effect_name, alias, scene_frame, scene_frame_usize);
+        return build_rows_from_alias(
+            read_section,
+            eff,
+            effect_name,
+            alias,
+            scene_frame,
+            scene_frame_usize,
+            sec,
+        );
     };
 
     let mut rows = Vec::new();
@@ -666,36 +830,32 @@ fn build_effect_rows(
                 });
             }
             EffectItemType::Number => {
-                let raw_alias = alias.and_then(|a| a.get(&item.name));
+                let raw_str = read_section
+                    .get_effect_item_value(eff, &item.name)
+                    .ok()
+                    .or_else(|| alias.and_then(|a| a.get(&item.name)).map(str::to_string));
                 let val = read_section
                     .get_effect_track_value(eff, &item.name, scene_frame)
                     .ok()
                     .or_else(|| {
-                        raw_alias
+                        raw_str
+                            .as_deref()
                             .and_then(|r| r.split(',').next())
                             .and_then(|s| s.trim().parse::<f64>().ok())
                     });
                 let Some(val) = val else {
                     continue;
                 };
-                let decimals = decimal_places_from_alias(raw_alias);
-                let formatted = format_track_value(val, decimals);
-                let (min, max, norm_pos) = crate::ranges::resolve_range(effect_name, &item.name, val);
-                let motion_mode = read_section
-                    .get_effect_track_info(eff, &item.name)
-                    .ok()
-                    .and_then(|info| info.mode);
-                let has_motion = motion_mode.is_some();
-                rows.push(UiRow::Track {
-                    label: item.name,
-                    value: val,
-                    formatted,
-                    norm_pos,
-                    has_motion,
-                    motion_mode,
-                    min,
-                    max,
-                });
+                rows.push(build_track_row(
+                    read_section,
+                    eff,
+                    effect_name,
+                    &item.name,
+                    raw_str.as_deref(),
+                    val,
+                    scene_frame,
+                    sec,
+                ));
             }
             EffectItemType::Check => {
                 let checked = read_section
@@ -809,6 +969,7 @@ fn build_rows_from_alias(
     alias: Option<&AliasSection>,
     scene_frame: f64,
     scene_frame_usize: usize,
+    sec: SectionContext,
 ) -> Vec<UiRow> {
     let Some(alias) = alias else {
         return Vec::new();
@@ -819,23 +980,18 @@ fn build_rows_from_alias(
             continue;
         }
         if let Ok(val) = read_section.get_effect_track_value(eff, key, scene_frame) {
-            let decimals = decimal_places_from_alias(Some(raw_val));
-            let formatted = format_track_value(val, decimals);
-            let (min, max, norm_pos) = crate::ranges::resolve_range(effect_name, key, val);
-            let motion_mode = read_section
-                .get_effect_track_info(eff, key)
-                .ok()
-                .and_then(|info| info.mode);
-            rows.push(UiRow::Track {
-                label: key.clone(),
-                value: val,
-                formatted,
-                norm_pos,
-                has_motion: motion_mode.is_some(),
-                motion_mode,
-                min,
-                max,
-            });
+            let live_raw = read_section.get_effect_item_value(eff, key).ok();
+            let raw_str = live_raw.as_deref().unwrap_or(raw_val.as_str());
+            rows.push(build_track_row(
+                read_section,
+                eff,
+                effect_name,
+                key,
+                Some(raw_str),
+                val,
+                scene_frame,
+                sec,
+            ));
         } else if let Ok(checked) = read_section.get_effect_check_value(eff, key, scene_frame_usize) {
             rows.push(UiRow::Check {
                 label: key.clone(),
@@ -929,5 +1085,36 @@ Y=0
         truncate_cards_above_effect(&mut cards, 4);
         let titles: Vec<&str> = cards.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, vec!["図形 [標準描画]", "ぼかし"]);
+    }
+
+    #[test]
+    fn parses_track_keyframes_single_and_midpoint() {
+        assert_eq!(parse_track_keyframes("42.5"), vec![42.5]);
+        assert_eq!(
+            parse_track_keyframes("100.0,0.0,直線移動(時間制御),0"),
+            vec![100.0, 0.0]
+        );
+        assert_eq!(
+            parse_track_keyframes("100.0,20.0,80.0,0.0,直線移動(時間制御),0"),
+            vec![100.0, 20.0, 80.0, 0.0]
+        );
+        assert_eq!(
+            parse_track_keyframes("-10.5,25.0,補間移動,12,34"),
+            vec![-10.5, 25.0]
+        );
+    }
+
+    #[test]
+    fn resolves_active_section_across_midpoints() {
+        let frames = [10usize, 40, 70];
+        assert_eq!(resolve_active_section(&frames, 100, 10.0), (0, 10, 40));
+        assert_eq!(resolve_active_section(&frames, 100, 39.0), (0, 10, 40));
+        assert_eq!(resolve_active_section(&frames, 100, 40.0), (1, 40, 70));
+        assert_eq!(resolve_active_section(&frames, 100, 69.0), (1, 40, 70));
+        assert_eq!(resolve_active_section(&frames, 100, 70.0), (2, 70, 100));
+        assert_eq!(resolve_active_section(&frames, 100, 100.0), (2, 70, 100));
+        // クランプ
+        assert_eq!(resolve_active_section(&frames, 100, 0.0), (0, 10, 40));
+        assert_eq!(resolve_active_section(&frames, 100, 150.0), (2, 70, 100));
     }
 }

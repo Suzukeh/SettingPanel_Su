@@ -22,6 +22,7 @@
 --track@scroll_y:スクロールY,0,4000,0,1
 --track@bg_alpha:背景不透明度,0,100,100,1
 --select@theme_mode:テーマ=0,標準=0,AviUtl2連動=1,カスタム=2
+--select@track_display:トラック表示=0,AviUtl2準拠=0,現在値=1
 --group
 
 --group:カスタム配色,false
@@ -54,6 +55,7 @@ local opts = {
     scroll_y = scroll_y,
     bg_alpha = bg_alpha,
     theme_mode = theme_mode,
+    track_display = track_display,
     col_bg = col_bg,
     col_panel = col_panel,
     col_border = col_border,

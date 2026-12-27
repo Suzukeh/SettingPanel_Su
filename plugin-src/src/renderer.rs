@@ -42,6 +42,21 @@ const SEPARATOR_HEIGHT: f32 = 14.0;
 const CARD_BOTTOM_PAD: f32 = 4.0;
 const CTRL_PAD_Y: f32 = 2.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackDisplayMode {
+    AviUtl2,
+    CurrentValue,
+}
+
+impl TrackDisplayMode {
+    pub fn from_i32(v: i32) -> Self {
+        match v {
+            1 => Self::CurrentValue,
+            _ => Self::AviUtl2,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct RenderOptions {
     pub panel_width: f32,
@@ -49,6 +64,7 @@ pub struct RenderOptions {
     pub max_height: f32,
     pub scroll_y: f32,
     pub show_header_icons: bool,
+    pub track_display: TrackDisplayMode,
     pub theme: Theme,
 }
 
@@ -60,6 +76,7 @@ impl Default for RenderOptions {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
             theme: Theme::default_aviutl2(),
         }
     }
@@ -275,6 +292,7 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
             logical_w,
             header_w: theme.item_header_width.min((logical_w * 0.34).max(60.0)),
             show_header_icons: opts.show_header_icons,
+            track_display: opts.track_display,
         };
 
         rt.BeginDraw();
@@ -397,6 +415,7 @@ struct Painter<'a> {
     logical_w: f32,
     header_w: f32,
     show_header_icons: bool,
+    track_display: TrackDisplayMode,
 }
 
 impl<'a> Painter<'a> {
@@ -516,6 +535,47 @@ impl<'a> Painter<'a> {
         self.draw_line(cx - 0.6, cy - 3.6, cx + 3.6, cy + 0.6, color, 1.5, true)?;
         // 球部（丸端太線）
         self.draw_line(cx + 1.7, cy - 1.7, cx + 4.3, cy - 4.3, color, 3.6, true)?;
+        Ok(())
+    }
+
+    fn draw_clock_icon(&self, cx: f32, cy: f32, color: Rgba) -> Result<()> {
+        let b = self.brush(color)?;
+        unsafe {
+            self.rt.DrawEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: 5.3,
+                    radiusY: 5.3,
+                },
+                &b,
+                1.35,
+                None,
+            );
+        }
+        self.draw_line(cx, cy, cx, cy - 3.3, color, 1.35, true)?;
+        self.draw_line(cx, cy, cx + 2.5, cy + 1.5, color, 1.35, true)?;
+        Ok(())
+    }
+
+    fn draw_spin_arrows(&self, left_x: f32, cy: f32, color: Rgba) -> Result<()> {
+        self.draw_poly(
+            &[(left_x, cy), (left_x + 5.0, cy - 4.5), (left_x + 5.0, cy + 4.5)],
+            true,
+            true,
+            color,
+            1.0,
+        )?;
+        self.draw_poly(
+            &[
+                (left_x + 13.0, cy),
+                (left_x + 8.0, cy - 4.5),
+                (left_x + 8.0, cy + 4.5),
+            ],
+            true,
+            true,
+            color,
+            1.0,
+        )?;
         Ok(())
     }
 
@@ -901,120 +961,197 @@ impl<'a> Painter<'a> {
                 formatted,
                 norm_pos,
                 has_motion,
+                timecontrol,
+                start_formatted,
+                end_formatted,
+                start_norm_pos,
+                end_norm_pos,
                 ..
             } => {
-                // 左ラベルボタン（AviUtl2 のトラックバー項目ボタン）
-                let btn_border = if *has_motion {
-                    self.theme.slider_cursor
-                } else {
-                    self.theme.border
-                };
-                self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
-                self.stroke_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, btn_border, 1.0)?;
-                self.draw_text(
-                    label,
-                    &self.fmt_label_center,
-                    btn_x0 + 3.0,
-                    ctrl_y0,
-                    btn_x1 - 3.0,
-                    ctrl_y1,
-                    text_col,
-                )?;
-
-                // スライダーバー本体
-                let bar_x0 = btn_x1 + 10.0;
-                let bar_x1 = right_x1 - 24.0;
-                if bar_x1 > bar_x0 + 20.0 {
-                    self.fill_rect(bar_x0, ctrl_y0, bar_x1, ctrl_y1, self.theme.track_bg)?;
-                    // 上下枠線
-                    self.draw_line(
-                        bar_x0,
-                        ctrl_y0 + 0.5,
-                        bar_x1,
-                        ctrl_y0 + 0.5,
-                        self.theme.track_border,
-                        1.0,
-                        false,
-                    )?;
-                    self.draw_line(
-                        bar_x0,
-                        ctrl_y1 - 0.5,
-                        bar_x1,
-                        ctrl_y1 - 0.5,
-                        self.theme.track_border,
-                        1.0,
-                        false,
-                    )?;
-                    // 左右二重縦線 ||
-                    for dx in [0.5f32, 3.5] {
-                        self.draw_line(
-                            bar_x0 + dx,
+                let arrow_col = Rgba::from_hex(0x454545);
+                if self.track_display == TrackDisplayMode::AviUtl2 && *has_motion {
+                    // 1. 左ボタン（通常枠線＋時間制御時は右端に時計アイコン）
+                    self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
+                    self.stroke_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.border, 1.0)?;
+                    if *timecontrol {
+                        self.draw_text(
+                            label,
+                            &self.fmt_label_center,
+                            btn_x0 + 2.0,
                             ctrl_y0,
-                            bar_x0 + dx,
+                            (btn_x1 - 18.0).max(btn_x0 + 20.0),
                             ctrl_y1,
-                            self.theme.border,
-                            1.0,
-                            false,
+                            text_col,
                         )?;
-                        self.draw_line(
-                            bar_x1 - dx,
+                        self.draw_clock_icon(btn_x1 - 10.0, ctrl_cy, text_col)?;
+                    } else {
+                        self.draw_text(
+                            label,
+                            &self.fmt_label_center,
+                            btn_x0 + 2.0,
                             ctrl_y0,
-                            bar_x1 - dx,
+                            btn_x1 - 2.0,
                             ctrl_y1,
-                            self.theme.border,
-                            1.0,
-                            false,
+                            text_col,
                         )?;
                     }
 
-                    // つまみバー
-                    let inner_x0 = bar_x0 + 5.0;
-                    let inner_x1 = bar_x1 - 5.0;
-                    let t = norm_pos.clamp(0.0, 1.0);
-                    let thumb_x = inner_x0 + (inner_x1 - inner_x0) * t;
-                    let thumb_col = if *has_motion {
+                    // 2. 左 < > 矢印
+                    self.draw_spin_arrows(btn_x1 + 3.0, ctrl_cy, arrow_col)?;
+
+                    // 3. 始点 / 終点 分割バー
+                    let bar_x0 = btn_x1 + 18.0;
+                    let bar_x1 = right_x1 - 18.0;
+                    let mid_x = (bar_x0 + bar_x1) * 0.5;
+                    let l_x0 = bar_x0;
+                    let l_x1 = mid_x - 1.0;
+                    let r_x0 = mid_x + 1.0;
+                    let r_x1 = bar_x1;
+
+                    if l_x1 > l_x0 + 14.0 {
+                        // 左半分（現在区間の始点値）
+                        self.fill_rect(l_x0, ctrl_y0, l_x1, ctrl_y1, self.theme.track_bg)?;
+                        self.draw_line(l_x0, ctrl_y0 + 0.5, l_x1, ctrl_y0 + 0.5, self.theme.track_border, 1.0, false)?;
+                        self.draw_line(l_x0, ctrl_y1 - 0.5, l_x1, ctrl_y1 - 0.5, self.theme.track_border, 1.0, false)?;
+                        for dx in [0.5f32, 3.5] {
+                            self.draw_line(l_x0 + dx, ctrl_y0, l_x0 + dx, ctrl_y1, self.theme.border, 1.0, false)?;
+                        }
+                        self.draw_line(l_x1 - 0.5, ctrl_y0, l_x1 - 0.5, ctrl_y1, self.theme.border, 1.0, false)?;
+                        let inner_l0 = l_x0 + 5.0;
+                        let inner_l1 = (l_x1 - 2.5).max(inner_l0);
+                        let tl = start_norm_pos.clamp(0.0, 1.0);
+                        let thumb_lx = inner_l0 + (inner_l1 - inner_l0) * tl;
+                        self.fill_rect(thumb_lx - 1.8, ctrl_y0 + 1.0, thumb_lx + 1.8, ctrl_y1 - 1.0, self.theme.thumb_body)?;
+                        self.draw_text(
+                            start_formatted,
+                            &self.fmt_value_center,
+                            l_x0 + 4.0,
+                            ctrl_y0,
+                            l_x1 - 2.0,
+                            ctrl_y1,
+                            text_col,
+                        )?;
+                    }
+                    if r_x1 > r_x0 + 14.0 {
+                        // 右半分（現在区間の終点値）
+                        self.fill_rect(r_x0, ctrl_y0, r_x1, ctrl_y1, self.theme.track_bg)?;
+                        self.draw_line(r_x0, ctrl_y0 + 0.5, r_x1, ctrl_y0 + 0.5, self.theme.track_border, 1.0, false)?;
+                        self.draw_line(r_x0, ctrl_y1 - 0.5, r_x1, ctrl_y1 - 0.5, self.theme.track_border, 1.0, false)?;
+                        self.draw_line(r_x0 + 0.5, ctrl_y0, r_x0 + 0.5, ctrl_y1, self.theme.border, 1.0, false)?;
+                        for dx in [0.5f32, 3.5] {
+                            self.draw_line(r_x1 - dx, ctrl_y0, r_x1 - dx, ctrl_y1, self.theme.border, 1.0, false)?;
+                        }
+                        let inner_r0 = r_x0 + 2.5;
+                        let inner_r1 = (r_x1 - 5.0).max(inner_r0);
+                        let tr = end_norm_pos.clamp(0.0, 1.0);
+                        let thumb_rx = inner_r0 + (inner_r1 - inner_r0) * tr;
+                        self.fill_rect(thumb_rx - 1.8, ctrl_y0 + 1.0, thumb_rx + 1.8, ctrl_y1 - 1.0, self.theme.thumb_body)?;
+                        self.draw_text(
+                            end_formatted,
+                            &self.fmt_value_center,
+                            r_x0 + 2.0,
+                            ctrl_y0,
+                            r_x1 - 4.0,
+                            ctrl_y1,
+                            text_col,
+                        )?;
+                    }
+
+                    // 4. 右 < > 矢印
+                    self.draw_spin_arrows(right_x1 - 15.0, ctrl_cy, arrow_col)?;
+                } else {
+                    // 静止項目または「現在値」モード: 単一バー
+                    let btn_border = if *has_motion {
                         self.theme.slider_cursor
                     } else {
-                        self.theme.thumb_body
+                        self.theme.border
                     };
-                    self.fill_rect(
-                        thumb_x - 2.0,
-                        ctrl_y0 + 1.0,
-                        thumb_x + 2.0,
-                        ctrl_y1 - 1.0,
-                        thumb_col,
-                    )?;
-
-                    // 中央数値（読みやすいようわずかな黒縁なしでも Consola でくっきり表示）
+                    self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
+                    self.stroke_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, btn_border, 1.0)?;
                     self.draw_text(
-                        formatted,
-                        &self.fmt_value_center,
-                        bar_x0 + 4.0,
+                        label,
+                        &self.fmt_label_center,
+                        btn_x0 + 3.0,
                         ctrl_y0,
-                        bar_x1 - 4.0,
+                        btn_x1 - 3.0,
                         ctrl_y1,
                         text_col,
                     )?;
-                }
 
-                // 右端 < > 微調整ボタン（グレー三角）
-                let arrow_col = Rgba::from_hex(0x454545);
-                let ax = right_x1 - 15.0;
-                self.draw_poly(
-                    &[(ax, ctrl_cy), (ax + 5.0, ctrl_cy - 4.5), (ax + 5.0, ctrl_cy + 4.5)],
-                    true,
-                    true,
-                    arrow_col,
-                    1.0,
-                )?;
-                let bx = right_x1 - 2.0;
-                self.draw_poly(
-                    &[(bx, ctrl_cy), (bx - 5.0, ctrl_cy - 4.5), (bx - 5.0, ctrl_cy + 4.5)],
-                    true,
-                    true,
-                    arrow_col,
-                    1.0,
-                )?;
+                    let bar_x0 = btn_x1 + 10.0;
+                    let bar_x1 = right_x1 - 24.0;
+                    if bar_x1 > bar_x0 + 20.0 {
+                        self.fill_rect(bar_x0, ctrl_y0, bar_x1, ctrl_y1, self.theme.track_bg)?;
+                        self.draw_line(
+                            bar_x0,
+                            ctrl_y0 + 0.5,
+                            bar_x1,
+                            ctrl_y0 + 0.5,
+                            self.theme.track_border,
+                            1.0,
+                            false,
+                        )?;
+                        self.draw_line(
+                            bar_x0,
+                            ctrl_y1 - 0.5,
+                            bar_x1,
+                            ctrl_y1 - 0.5,
+                            self.theme.track_border,
+                            1.0,
+                            false,
+                        )?;
+                        for dx in [0.5f32, 3.5] {
+                            self.draw_line(
+                                bar_x0 + dx,
+                                ctrl_y0,
+                                bar_x0 + dx,
+                                ctrl_y1,
+                                self.theme.border,
+                                1.0,
+                                false,
+                            )?;
+                            self.draw_line(
+                                bar_x1 - dx,
+                                ctrl_y0,
+                                bar_x1 - dx,
+                                ctrl_y1,
+                                self.theme.border,
+                                1.0,
+                                false,
+                            )?;
+                        }
+
+                        let inner_x0 = bar_x0 + 5.0;
+                        let inner_x1 = bar_x1 - 5.0;
+                        let t = norm_pos.clamp(0.0, 1.0);
+                        let thumb_x = inner_x0 + (inner_x1 - inner_x0) * t;
+                        let thumb_col = if *has_motion {
+                            self.theme.slider_cursor
+                        } else {
+                            self.theme.thumb_body
+                        };
+                        self.fill_rect(
+                            thumb_x - 2.0,
+                            ctrl_y0 + 1.0,
+                            thumb_x + 2.0,
+                            ctrl_y1 - 1.0,
+                            thumb_col,
+                        )?;
+
+                        self.draw_text(
+                            formatted,
+                            &self.fmt_value_center,
+                            bar_x0 + 4.0,
+                            ctrl_y0,
+                            bar_x1 - 4.0,
+                            ctrl_y1,
+                            text_col,
+                        )?;
+                    }
+
+                    // 右端 < > 微調整ボタン（グレー三角）
+                    self.draw_spin_arrows(right_x1 - 15.0, ctrl_cy, arrow_col)?;
+                }
             }
             UiRow::Select { label, value } => {
                 // 左ラベル（枠なし・中央揃え）
@@ -1225,6 +1362,9 @@ mod tests {
             frame_start: 0,
             frame_end: 100,
             scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
             flags: ObjectFlags::default(),
             cards: vec![EffectCard {
                 title: "フレームバッファ [基本出力]".to_string(),
@@ -1244,6 +1384,14 @@ mod tests {
                         norm_pos: 0.5,
                         has_motion: false,
                         motion_mode: None,
+                        timecontrol: false,
+                        twopoint: false,
+                        start_value: 0.0,
+                        end_value: 0.0,
+                        start_formatted: "0".to_string(),
+                        end_formatted: "0".to_string(),
+                        start_norm_pos: 0.5,
+                        end_norm_pos: 0.5,
                         min: -2000.0,
                         max: 2000.0,
                     },
@@ -1254,6 +1402,14 @@ mod tests {
                         norm_pos: 0.5,
                         has_motion: false,
                         motion_mode: None,
+                        timecontrol: false,
+                        twopoint: false,
+                        start_value: 0.0,
+                        end_value: 0.0,
+                        start_formatted: "0".to_string(),
+                        end_formatted: "0".to_string(),
+                        start_norm_pos: 0.5,
+                        end_norm_pos: 0.5,
                         min: -2000.0,
                         max: 2000.0,
                     },
@@ -1264,6 +1420,14 @@ mod tests {
                         norm_pos: 0.2,
                         has_motion: false,
                         motion_mode: None,
+                        timecontrol: false,
+                        twopoint: false,
+                        start_value: 100.0,
+                        end_value: 100.0,
+                        start_formatted: "100.000".to_string(),
+                        end_formatted: "100.000".to_string(),
+                        start_norm_pos: 0.2,
+                        end_norm_pos: 0.2,
                         min: 0.0,
                         max: 500.0,
                     },
@@ -1274,6 +1438,14 @@ mod tests {
                         norm_pos: 0.0,
                         has_motion: false,
                         motion_mode: None,
+                        timecontrol: false,
+                        twopoint: false,
+                        start_value: 0.0,
+                        end_value: 0.0,
+                        start_formatted: "0.00".to_string(),
+                        end_formatted: "0.00".to_string(),
+                        start_norm_pos: 0.0,
+                        end_norm_pos: 0.0,
                         min: 0.0,
                         max: 100.0,
                     },
@@ -1302,6 +1474,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
             theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
@@ -1337,6 +1510,14 @@ mod tests {
                 norm_pos: 0.24,
                 has_motion: false,
                 motion_mode: None,
+                timecontrol: false,
+                twopoint: false,
+                start_value: 24.0,
+                end_value: 24.0,
+                start_formatted: "24".to_string(),
+                end_formatted: "24".to_string(),
+                start_norm_pos: 0.24,
+                end_norm_pos: 0.24,
                 min: 0.0,
                 max: 100.0,
             }],
@@ -1362,6 +1543,9 @@ mod tests {
             frame_start: 0,
             frame_end: 100,
             scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
             flags: ObjectFlags::default(),
             cards: vec![c0, c1],
         };
@@ -1371,6 +1555,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
             theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
@@ -1393,6 +1578,9 @@ mod tests {
             frame_start: 0,
             frame_end: 100,
             scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
             flags: ObjectFlags::default(),
             cards: vec![EffectCard {
                 title: "図形".to_string(),
@@ -1414,6 +1602,7 @@ mod tests {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
             theme: Theme::default_aviutl2(),
         };
         let img = render_snapshot(&snap, &opts).expect("render failed");
@@ -1425,6 +1614,68 @@ mod tests {
         assert!(
             blue_pixels > 200,
             "expected blue swatch pixels in rendered color row, got {blue_pixels}"
+        );
+    }
+
+    #[test]
+    fn renders_timecontrol_split_and_current_value_modes() {
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 10,
+            frame_end: 70,
+            scene_frame: 55.0,
+            section_count: 2,
+            current_section: 1,
+            section_frames: vec![10, 40],
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "単色化".to_string(),
+                effect_names: vec!["単色化".to_string()],
+                effect_ids: vec![1],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                rows: vec![UiRow::Track {
+                    label: "強さ".to_string(),
+                    value: 75.0,
+                    formatted: "75.0".to_string(),
+                    norm_pos: 0.75,
+                    has_motion: true,
+                    motion_mode: Some("直線移動(時間制御)".to_string()),
+                    timecontrol: true,
+                    twopoint: false,
+                    start_value: 100.0,
+                    end_value: 0.0,
+                    start_formatted: "100.0".to_string(),
+                    end_formatted: "0.0".to_string(),
+                    start_norm_pos: 1.0,
+                    end_norm_pos: 0.0,
+                    min: 0.0,
+                    max: 100.0,
+                }],
+            }],
+        };
+        let opts_split = RenderOptions {
+            panel_width: 390.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
+            theme: Theme::default_aviutl2(),
+        };
+        let opts_curr = RenderOptions {
+            track_display: TrackDisplayMode::CurrentValue,
+            ..opts_split.clone()
+        };
+        let img_split = render_snapshot(&snap, &opts_split).expect("split render failed");
+        let img_curr = render_snapshot(&snap, &opts_curr).expect("current render failed");
+        assert_eq!(img_split.width, img_curr.width);
+        assert_eq!(img_split.height, img_curr.height);
+        assert_ne!(
+            img_split.bgra, img_curr.bgra,
+            "AviUtl2 split mode and CurrentValue mode should produce different images"
         );
     }
 }
