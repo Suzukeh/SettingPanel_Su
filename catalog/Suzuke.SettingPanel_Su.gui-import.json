@@ -92,15 +92,15 @@
         "file": [
           {
             "path": "{pluginsDir}/SettingPanel_Su/SettingPanel_Su.aux2",
-            "XXH3_128": "117ef8ee8b9892636ad4cbda4eb7c364"
+            "XXH3_128": "da5f604350d9918e280226e0e3450767"
           },
           {
             "path": "{scriptsDir}/SettingPanel_Su/SettingPanelObj_Su.obj2",
-            "XXH3_128": "88f5975ea8a79be8dd0f238ea0f5cdbe"
+            "XXH3_128": "09c53792830302e3e2db8c5026936951"
           },
           {
             "path": "{scriptsDir}/SettingPanel_Su/SettingPanel_Su.anm2",
-            "XXH3_128": "9f731da83dc9016584476c4523d68925"
+            "XXH3_128": "faa4440d9d86c032d0061599e27ad272"
           }
         ]
       }

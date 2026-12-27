@@ -52,7 +52,7 @@ fn take_panel(token: i32) -> Option<StoredPanel> {
 
 fn parse_opts(params: &ScriptModuleCallHandle, index: usize) -> (InspectOptions, RenderOptions) {
     let mut inspect = InspectOptions::default();
-    let mut theme_mode = ThemeMode::AviUtl2;
+    let mut theme_mode = ThemeMode::Default;
     let mut bg_alpha = 1.0f32;
     let mut custom = CustomColors::default();
     let mut render = RenderOptions::default();

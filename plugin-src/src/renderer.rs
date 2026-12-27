@@ -59,7 +59,7 @@ impl Default for RenderOptions {
             max_height: 0.0,
             scroll_y: 0.0,
             show_header_icons: true,
-            theme: Theme::dark(),
+            theme: Theme::default_aviutl2(),
         }
     }
 }

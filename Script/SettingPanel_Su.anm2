@@ -21,7 +21,7 @@
 --track@max_height:最大高さ,0,4096,0,1,制限なし
 --track@scroll_y:スクロールY,0,4000,0,1
 --track@bg_alpha:背景不透明度,0,100,100,1
---select@theme_mode:テーマ=0,AviUtl2連動=0,ダーク=1,標準=2,カスタム=3
+--select@theme_mode:テーマ=2,AviUtl2連動=0,ダーク=1,標準=2,カスタム=3
 --group
 
 --group:カスタム配色,false

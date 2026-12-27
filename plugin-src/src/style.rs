@@ -89,7 +89,7 @@ impl ThemeMode {
             1 => Self::Dark,
             2 => Self::Default,
             3 => Self::Custom,
-            _ => Self::Dark,
+            _ => Self::Default,
         }
     }
 }
