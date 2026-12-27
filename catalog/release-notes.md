@@ -20,7 +20,7 @@ AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対�
 
 1. 下の `SettingPanel_Su-v0.1.0.zip` をダウンロードして展開
 2. `Plugin/SettingPanel_Su/` を `data/Plugin/` へ、`Script/Suzuke/` を `data/Script/` へ配置
-3. AviUtl2 を起動し直すと「情報」ラベル配下に追加されます（初回起動時に「スクリプト・プラグインの追加」が出た場合は内容を確認して信頼してください）
+3. AviUtl2 を起動し直すと、カスタムオブジェクトの「情報」ラベル配下（`SettingPanelObj_Su`）およびフィルタ効果の「アニメーション効果」ラベル配下（`SettingPanel_Su`）に追加されます（初回起動時に「スクリプト・プラグインの追加」が出た場合は内容を確認して信頼してください）
 
 ### 動作環境
 

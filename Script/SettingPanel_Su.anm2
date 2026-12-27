@@ -1,5 +1,5 @@
 --information:SettingPanel_Su v0.1.0 by Suzuke
---label:情報
+--label:アニメーション効果
 
 --select@display_mode:表示方法=0,パネルのみ=0,元画像に重ねる=1,元画像の右=2,元画像の下=3
 --track@offset_x:Xオフセット,-2000,2000,0,1
