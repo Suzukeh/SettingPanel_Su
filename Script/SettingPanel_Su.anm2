@@ -68,16 +68,19 @@ if not w or w <= 0 or h <= 0 or not token or token <= 0 then
     return
 end
 
-if display_mode == 0 then
+local ow, oh = obj.w, obj.h
+if display_mode == 0 or ow <= 0 or oh <= 0 then
     obj.clearbuffer("object", w, h)
     local dst, dw, dh = obj.getpixeldata("object", "bgra")
     if dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh) then
         obj.putpixeldata("object", dst, dw, dh, "bgra")
     end
+    if display_mode ~= 0 then
+        obj.ox = obj.ox + offset_x
+        obj.oy = obj.oy + offset_y
+    end
     return
 end
-
-local ow, oh = obj.w, obj.h
 local orig_ox, orig_oy, orig_oz = obj.ox, obj.oy, obj.oz
 local orig_cx, orig_cy, orig_cz = obj.cx, obj.cy, obj.cz
 local orig_rx, orig_ry, orig_rz = obj.rx, obj.ry, obj.rz

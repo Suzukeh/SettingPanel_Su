@@ -289,7 +289,7 @@ pub fn parse_color_hex(raw: &str) -> (String, Option<[u8; 4]>) {
         let r = ((v >> 16) & 0xFF) as u8;
         let g = ((v >> 8) & 0xFF) as u8;
         let b = (v & 0xFF) as u8;
-        return (format!("#{}", s.to_ascii_uppercase()), Some([r, g, b, 255]));
+        return (format!("#{}", s.to_ascii_lowercase()), Some([r, g, b, 255]));
     }
     if s.len() == 8
         && let Ok(v) = u32::from_str_radix(s, 16)
@@ -298,7 +298,7 @@ pub fn parse_color_hex(raw: &str) -> (String, Option<[u8; 4]>) {
         let r = ((v >> 16) & 0xFF) as u8;
         let g = ((v >> 8) & 0xFF) as u8;
         let b = (v & 0xFF) as u8;
-        return (format!("#{}", s.to_ascii_uppercase()), Some([r, g, b, a]));
+        return (format!("#{}", s.to_ascii_lowercase()), Some([r, g, b, a]));
     }
     (raw.to_string(), None)
 }
@@ -904,7 +904,7 @@ Y=0
 
     #[test]
     fn parses_color_hex_values() {
-        assert_eq!(parse_color_hex("ff8800"), ("#FF8800".into(), Some([255, 136, 0, 255])));
+        assert_eq!(parse_color_hex("ff8800"), ("#ff8800".into(), Some([255, 136, 0, 255])));
         assert_eq!(parse_color_hex(""), ("(未指定)".into(), None));
     }
 

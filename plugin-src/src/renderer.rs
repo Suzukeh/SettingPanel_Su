@@ -5,7 +5,8 @@ use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_FIGURE_END_OPEN, D2D1_PIXEL_FORMAT,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1_CAP_STYLE_ROUND, D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINE_JOIN_ROUND, D2D1_RENDER_TARGET_PROPERTIES,
     D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_STROKE_STYLE_PROPERTIES,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE, D2D1CreateFactory, ID2D1Factory, ID2D1RenderTarget,
@@ -469,6 +470,52 @@ impl<'a> Painter<'a> {
                 if round { Some(self.stroke_round) } else { None },
             );
         }
+        Ok(())
+    }
+
+    fn fill_ellipse(&self, cx: f32, cy: f32, rx: f32, ry: f32, color: Rgba) -> Result<()> {
+        let b = self.brush(color)?;
+        unsafe {
+            self.rt.FillEllipse(
+                &D2D1_ELLIPSE {
+                    point: Vector2 { X: cx, Y: cy },
+                    radiusX: rx,
+                    radiusY: ry,
+                },
+                &b,
+            );
+        }
+        Ok(())
+    }
+
+    fn draw_rgb_icon(&self, cx: f32, cy: f32, enabled: bool) -> Result<()> {
+        let a = if enabled { 215 } else { 120 };
+        self.fill_ellipse(cx, cy - 2.2, 3.1, 3.1, Rgba { r: 235, g: 55, b: 60, a })?;
+        self.fill_ellipse(cx - 2.2, cy + 1.7, 3.1, 3.1, Rgba { r: 65, g: 215, b: 75, a })?;
+        self.fill_ellipse(cx + 2.2, cy + 1.7, 3.1, 3.1, Rgba { r: 65, g: 115, b: 245, a })?;
+        self.fill_ellipse(cx, cy + 0.3, 1.2, 1.2, Rgba { r: 245, g: 245, b: 245, a })?;
+        Ok(())
+    }
+
+    fn draw_eyedropper(&self, cx: f32, cy: f32, color: Rgba) -> Result<()> {
+        // 左下先端から右上球部へ 45 度傾いたスポイトアイコン
+        self.draw_poly(
+            &[
+                (cx - 5.2, cy + 5.2),
+                (cx - 3.6, cy + 1.6),
+                (cx + 0.4, cy - 2.4),
+                (cx + 2.4, cy - 0.4),
+                (cx - 1.6, cy + 3.6),
+            ],
+            true,
+            false,
+            color,
+            1.3,
+        )?;
+        // つば（斜め線）
+        self.draw_line(cx - 0.6, cy - 3.6, cx + 3.6, cy + 0.6, color, 1.5, true)?;
+        // 球部（丸端太線）
+        self.draw_line(cx + 1.7, cy - 1.7, cx + 4.3, cy - 4.3, color, 3.6, true)?;
         Ok(())
     }
 
@@ -1028,39 +1075,104 @@ impl<'a> Painter<'a> {
                 )?;
             }
             UiRow::Color { label, hex, rgba } => {
+                let ctrl_h = ctrl_y1 - ctrl_y0;
+                // 1. 左ボタン（色ラベル + RGB 3円アイコン）
+                self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
+                self.stroke_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.border, 1.0)?;
                 self.draw_text(
                     label,
                     &self.fmt_label_center,
-                    btn_x0,
+                    btn_x0 + 2.0,
                     ctrl_y0,
-                    btn_x1,
+                    (btn_x1 - 16.0).max(btn_x0 + 20.0),
                     ctrl_y1,
                     text_col,
                 )?;
-                let box_x0 = btn_x1 + 10.0;
-                let box_x1 = right_x1;
-                self.fill_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.button_body)?;
-                self.stroke_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.border, 1.0)?;
-                let sw_x0 = box_x0 + 3.0;
-                let sw_y0 = ctrl_y0 + 3.0;
-                let sw_x1 = sw_x0 + 26.0;
-                let sw_y1 = ctrl_y1 - 3.0;
-                if let Some([r, g, b, a]) = rgba {
-                    self.fill_rect(sw_x0, sw_y0, sw_x1, sw_y1, Rgba { r: *r, g: *g, b: *b, a: *a })?;
-                } else {
-                    self.fill_rect(sw_x0, sw_y0, sw_x1, sw_y1, Rgba::from_hex(0x2a2a2a))?;
-                    self.draw_line(sw_x0, sw_y1, sw_x1, sw_y0, Rgba::from_hex(0xc04040), 1.3, false)?;
+                self.draw_rgb_icon(btn_x1 - 9.5, ctrl_cy, card_enabled)?;
+
+                // 2. 16進ボックス（小文字 #ffffff 等）
+                let hex_x0 = btn_x1 + 5.0;
+                let avail = (right_x1 - hex_x0).max(0.0);
+                let hex_w = (avail * 0.36).clamp(62.0, 94.0).min(avail);
+                let hex_x1 = hex_x0 + hex_w;
+                if hex_x1 > hex_x0 + 8.0 {
+                    self.fill_rect(hex_x0, ctrl_y0, hex_x1, ctrl_y1, self.theme.button_body)?;
+                    self.stroke_rect(hex_x0, ctrl_y0, hex_x1, ctrl_y1, self.theme.border, 1.0)?;
+                    self.draw_text(
+                        hex,
+                        &self.fmt_value_center,
+                        hex_x0 + 2.0,
+                        ctrl_y0,
+                        hex_x1 - 2.0,
+                        ctrl_y1,
+                        text_col,
+                    )?;
                 }
-                self.stroke_rect(sw_x0, sw_y0, sw_x1, sw_y1, self.theme.border, 1.0)?;
-                self.draw_text(
-                    hex,
-                    &self.fmt_value_left,
-                    sw_x1 + 8.0,
-                    ctrl_y0,
-                    box_x1 - 6.0,
-                    ctrl_y1,
-                    text_col,
-                )?;
+
+                // 3. スポイトボタン（正方形）
+                let spoit_x0 = hex_x1 + 2.0;
+                let spoit_x1 = spoit_x0 + ctrl_h;
+                if spoit_x1 <= right_x1 + 1.0 {
+                    self.fill_rect(spoit_x0, ctrl_y0, spoit_x1, ctrl_y1, self.theme.button_body)?;
+                    self.stroke_rect(spoit_x0, ctrl_y0, spoit_x1, ctrl_y1, self.theme.border, 1.0)?;
+                    self.draw_eyedropper((spoit_x0 + spoit_x1) * 0.5, ctrl_cy, text_col)?;
+                }
+
+                // 4. 色スウォッチ正方形
+                let sw_x0 = spoit_x1 + 5.0;
+                let sw_x1 = sw_x0 + ctrl_h;
+                if sw_x1 <= right_x1 + 1.0 {
+                    if let Some([r, g, b, a]) = rgba {
+                        if *a < 255 {
+                            self.fill_rect(sw_x0, ctrl_y0, sw_x1, ctrl_y1, Rgba::from_hex(0x2a2a2a))?;
+                        }
+                        self.fill_rect(
+                            sw_x0,
+                            ctrl_y0,
+                            sw_x1,
+                            ctrl_y1,
+                            Rgba {
+                                r: *r,
+                                g: *g,
+                                b: *b,
+                                a: *a,
+                            },
+                        )?;
+                    } else {
+                        self.fill_rect(sw_x0, ctrl_y0, sw_x1, ctrl_y1, Rgba::from_hex(0x2a2a2a))?;
+                        self.draw_line(
+                            sw_x0,
+                            ctrl_y1,
+                            sw_x1,
+                            ctrl_y0,
+                            Rgba::from_hex(0xc04040),
+                            1.3,
+                            false,
+                        )?;
+                    }
+                    self.stroke_rect(sw_x0, ctrl_y0, sw_x1, ctrl_y1, self.theme.border, 1.0)?;
+                }
+
+                // 5. RGB 数値テキスト（枠なし）
+                let rgb_x0 = sw_x1 + 7.0;
+                if let Some([r, g, b, a]) = rgba
+                    && rgb_x0 + 16.0 < right_x1
+                {
+                    let rgb_text = if *a < 255 {
+                        format!("{r},{g},{b},{a}")
+                    } else {
+                        format!("{r},{g},{b}")
+                    };
+                    self.draw_text(
+                        &rgb_text,
+                        &self.fmt_value_left,
+                        rgb_x0,
+                        ctrl_y0,
+                        right_x1,
+                        ctrl_y1,
+                        text_col,
+                    )?;
+                }
             }
             UiRow::Text {
                 label,
@@ -1271,5 +1383,48 @@ mod tests {
                 assert_eq!(px[3], 255, "transparent pixel at ({x}, {y}) near card boundary");
             }
         }
+    }
+
+    #[test]
+    fn renders_color_row_aviutl2_layout() {
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "図形".to_string(),
+                effect_names: vec!["図形".to_string()],
+                effect_ids: vec![1],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                rows: vec![UiRow::Color {
+                    label: "色".to_string(),
+                    hex: "#44bbff".to_string(),
+                    rgba: Some([68, 187, 255, 255]),
+                }],
+            }],
+        };
+        let opts = RenderOptions {
+            panel_width: 360.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            theme: Theme::dark(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("render failed");
+        let blue_pixels = img
+            .bgra
+            .chunks_exact(4)
+            .filter(|px| px[0] > 200 && px[2] < 100 && px[3] == 255)
+            .count();
+        assert!(
+            blue_pixels > 200,
+            "expected blue swatch pixels in rendered color row, got {blue_pixels}"
+        );
     }
 }
