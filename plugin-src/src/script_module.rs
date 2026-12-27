@@ -142,7 +142,7 @@ impl aviutl2::module::ScriptModule for InspectorModule {
 
     fn plugin_info(&self) -> aviutl2::module::ScriptModuleTable {
         aviutl2::module::ScriptModuleTable {
-            information: "Effect Inspector Su script module".to_string(),
+            information: "SettingPanel_Su script module".to_string(),
             functions: Self::functions(),
         }
     }
@@ -158,7 +158,7 @@ impl InspectorModule {
         let obj_id = params.get_param_float(3).unwrap_or(0.0) as i64;
         let self_effect_id = params.get_param_float(4).unwrap_or(0.0) as i64;
         let (mut inspect_opts, render_opts) = parse_opts(params, 5);
-        inspect_opts.exclude_self_id = self_effect_id;
+        inspect_opts.stop_at_effect_id = self_effect_id;
 
         let Some(snapshot) = inspect_object(
             params.read_section(),
@@ -189,8 +189,8 @@ impl InspectorModule {
                 params.push_result_int(token);
             }
             Err(err) => {
-                aviutl2::tracing::error!("effect_inspector_Su render_panel failed: {err:#}");
-                let _ = params.set_error(&format!("effect_inspector_Su: {err}"));
+                aviutl2::tracing::error!("SettingPanel_Su render_panel failed: {err:#}");
+                let _ = params.set_error(&format!("SettingPanel_Su: {err}"));
             }
         }
     }
@@ -244,7 +244,7 @@ impl InspectorModule {
         let obj_id = params.get_param_float(3).unwrap_or(0.0) as i64;
         let self_effect_id = params.get_param_float(4).unwrap_or(0.0) as i64;
         let (mut inspect_opts, _) = parse_opts(params, 5);
-        inspect_opts.exclude_self_id = self_effect_id;
+        inspect_opts.stop_at_effect_id = self_effect_id;
 
         let snapshot = inspect_object(
             params.read_section(),

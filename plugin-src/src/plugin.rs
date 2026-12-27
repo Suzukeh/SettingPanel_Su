@@ -9,11 +9,11 @@ use aviutl2::{
 pub static EDIT_HANDLE: GlobalEditHandle = GlobalEditHandle::new();
 
 #[aviutl2::plugin(GenericPlugin)]
-pub struct EffectInspectorPlugin {
+pub struct SettingPanelPlugin {
     module: SubPlugin<crate::script_module::InspectorModule>,
 }
 
-impl GenericPlugin for EffectInspectorPlugin {
+impl GenericPlugin for SettingPanelPlugin {
     fn new(info: aviutl2::AviUtl2Info) -> AnyResult<Self> {
         let _ = aviutl2::tracing_subscriber::fmt()
             .with_max_level(aviutl2::tracing::Level::INFO)
@@ -26,13 +26,13 @@ impl GenericPlugin for EffectInspectorPlugin {
 
     fn plugin_info(&self) -> GenericPluginTable {
         GenericPluginTable {
-            name: "Effect Inspector Su".to_string(),
-            information: format!("Effect Inspector Su v{} by Suzuke", env!("CARGO_PKG_VERSION")),
+            name: "SettingPanel_Su".to_string(),
+            information: format!("SettingPanel_Su v{} by Suzuke", env!("CARGO_PKG_VERSION")),
         }
     }
 
     fn register(&mut self, registry: &mut HostAppHandle) {
-        registry.register_script_module(Some("effect_inspector_Su"), &self.module);
+        registry.register_script_module(Some("SettingPanel_Su"), &self.module);
         EDIT_HANDLE.init(registry.create_edit_handle());
     }
 
@@ -49,4 +49,4 @@ impl GenericPlugin for EffectInspectorPlugin {
     }
 }
 
-aviutl2::register_generic_plugin!(EffectInspectorPlugin);
+aviutl2::register_generic_plugin!(SettingPanelPlugin);

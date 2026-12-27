@@ -177,7 +177,8 @@ pub struct InspectOptions {
     pub show_io: bool,
     pub merge_io: bool,
     pub show_disabled: bool,
-    pub exclude_self_id: i64,
+    /// 非ゼロのとき、この effect_id を含むカード以降（自身とそれより下のフィルタ）を切り捨てる。
+    pub stop_at_effect_id: i64,
 }
 
 impl Default for InspectOptions {
@@ -188,7 +189,7 @@ impl Default for InspectOptions {
             show_io: true,
             merge_io: true,
             show_disabled: true,
-            exclude_self_id: 0,
+            stop_at_effect_id: 0,
         }
     }
 }
@@ -597,10 +598,9 @@ pub fn inspect_object(
         }
     }
 
-    // 除外・絞り込み
-    if opts.exclude_self_id != 0 {
-        cards.retain(|c| !c.effect_ids.contains(&opts.exclude_self_id));
-    }
+    // 適用位置より上のみ表示（.anm2 自身とそれより下のフィルタを先に切り捨てる）
+    truncate_cards_above_effect(&mut cards, opts.stop_at_effect_id);
+    // 絞り込み
     if !opts.show_disabled {
         cards.retain(|c| c.enabled);
     }
@@ -859,6 +859,18 @@ fn prune_empty_trailing_groups(rows: &mut Vec<UiRow>) {
     }
 }
 
+pub fn truncate_cards_above_effect(cards: &mut Vec<EffectCard>, stop_at_effect_id: i64) {
+    if stop_at_effect_id == 0 {
+        return;
+    }
+    if let Some(pos) = cards
+        .iter()
+        .position(|c| c.effect_ids.contains(&stop_at_effect_id))
+    {
+        cards.truncate(pos);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -894,5 +906,28 @@ Y=0
     fn parses_color_hex_values() {
         assert_eq!(parse_color_hex("ff8800"), ("#FF8800".into(), Some([255, 136, 0, 255])));
         assert_eq!(parse_color_hex(""), ("(未指定)".into(), None));
+    }
+
+    #[test]
+    fn truncates_cards_above_stop_effect_id() {
+        let mk = |title: &str, ids: Vec<i64>| EffectCard {
+            title: title.to_string(),
+            effect_names: vec![title.to_string()],
+            effect_ids: ids,
+            enabled: true,
+            locked: false,
+            is_io_merged: false,
+            rows: Vec::new(),
+        };
+        let mut cards = vec![
+            mk("図形 [標準描画]", vec![1, 2]),
+            mk("ぼかし", vec![3]),
+            mk("SettingPanel_Su", vec![4]),
+            mk("色調補正", vec![5]),
+            mk("単色化", vec![6]),
+        ];
+        truncate_cards_above_effect(&mut cards, 4);
+        let titles: Vec<&str> = cards.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, vec!["図形 [標準描画]", "ぼかし"]);
     }
 }

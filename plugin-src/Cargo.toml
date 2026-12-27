@@ -1,11 +1,11 @@
 [package]
-name = "effect-inspector-su"
+name = "setting-panel-su"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
 [lib]
-name = "effect_inspector_su"
+name = "setting_panel_su"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

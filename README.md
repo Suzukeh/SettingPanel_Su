@@ -1,10 +1,10 @@
-# EffectInspector_Su（エフェクト設定表示_Su）
+# SettingPanel_Su
 
-AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対象オブジェクトに適用されている全エフェクト・設定項目・現在フレームの動的値を描画するスクリプト＆プラグインです。
+AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対象オブジェクトの基本設定（入力・出力）およびフィルタ効果の設定項目・現在フレームの動的値を描画するスクリプト＆プラグインです。
 
-汎用プラグイン兼スクリプトモジュール（`effect_inspector_Su.aux2`）と、別レイヤー参照用カスタムオブジェクト（`.obj2`）・自身参照用アニメーション効果（`.anm2`）の 2 種類のスクリプトで構成されています。
+汎用プラグイン兼スクリプトモジュール（`SettingPanel_Su.aux2`）と、別レイヤー参照用カスタムオブジェクト（`.obj2`）・自身参照用アニメーション効果（`.anm2`）の 2 種類のスクリプトで構成されています。
 
-<img src="https://raw.githubusercontent.com/Suzukeh/EffectInspector_Su/refs/heads/main/docs/framebuffer_dark.png" width="760" alt="フレームバッファ [基本出力] の描画例">
+<img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/framebuffer_dark.png" width="760" alt="フレームバッファ [基本出力] の描画例">
 
 > 掲載画像はすべて AviUtl ExEdit2（v2.1.24）実機での描画出力です。
 
@@ -15,20 +15,20 @@ AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対�
 ## できること
 
 - **2 形式のスクリプトを同梱**
-  - `エフェクト設定表示(別レイヤー)_Su.obj2` — 上・下・指定レイヤーのオブジェクトのパネルをカスタムオブジェクトとして配置
-  - `エフェクト設定表示_Su.anm2` — 対象オブジェクト自身のパネルを「パネルのみ / 元画像に重ねる / 元画像の右 / 元画像の下」で描画（`obj.draw()` を直接フレームバッファへ呼ばないため、後続エフェクトに対応）
+  - `SettingPanelObj_Su.obj2` — 上・下・指定レイヤーのオブジェクトの設定パネルをカスタムオブジェクトとして配置
+  - `SettingPanel_Su.anm2` — 対象オブジェクト自身の**適用位置より上の項目のみ**（基本設定＋自身より上のフィルタ）を「パネルのみ / 元画像に重ねる / 元画像の右 / 元画像の下」で描画（自身と自身より下のフィルタは一覧に出さず、`obj.draw()` を直接フレームバッファへ呼ばないため後続エフェクトに対応）
 - **AviUtl2 のオブジェクト設定 UI を Direct2D / DirectWrite で高精細描画**
   - 入力＋出力の統合ヘッダー（例: `フレームバッファ [基本出力]`）と右側 5 アイコン（リンク・リスト・リセット・鍵・有効/無効チェック）
   - グループ見出し（`v 描画` 等）とセパレーター
   - トラックバー（二重縦線 `||`、つまみバー、移動モード強調、小数桁数復元、左右 `< >` 三角）
   - ドロップダウン、チェックボックス、カラーチップ（HEX 表記付き）、テキスト／ファイル表示
 - **動的アニメーション追従** — シーン絶対フレームを指定して `EDIT_SECTION` から現在値を取得するため、中間点・移動モードの変化がそのまま数値とつまみに反映されます
-- **4 種類のテーマ** — `AviUtl2連動`（`style.conf` 追従）/ `ダーク` / `標準` / `カスタム` ＋ 背景不透明度・最大高さ・スクロール Y・エフェクト番号／名前フィルタ
-- **他スクリプト向け Lua モジュール API** — 同一 DLL から `effect_inspector_Su` モジュールを公開し、エフェクト名一覧や構造化 JSON を取得可能
+- **4 種類のテーマ** — `AviUtl2連動`（`style.conf` 追従）/ `ダーク` / `標準` / `カスタム` ＋ 背景不透明度・最大高さ・スクロール Y・パネル番号／名前フィルタ
+- **他スクリプト向け Lua モジュール API** — 同一 DLL から `SettingPanel_Su` モジュールを公開し、エフェクト名一覧や構造化 JSON を取得可能
 
 <p>
-  <img src="https://raw.githubusercontent.com/Suzukeh/EffectInspector_Su/refs/heads/main/docs/animation_f40.png" width="460" alt="アニメーション追従とフィルタ・無効エフェクト表示">
-  <img src="https://raw.githubusercontent.com/Suzukeh/EffectInspector_Su/refs/heads/main/docs/semitransparent.png" width="460" alt="半透明表示とカラーチップ">
+  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/animation_f40.png" width="460" alt="アニメーション追従とフィルタ・無効項目表示">
+  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/t3_anm2_above_only.png" width="460" alt="SettingPanel_Su.anm2 の適用位置より上のみ表示">
 </p>
 
 ## 動作環境
@@ -38,23 +38,21 @@ AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対�
 
 ## インストール
 
-1. [Releases](https://github.com/Suzukeh/EffectInspector_Su/releases) から `EffectInspector_Su-v*.zip` をダウンロードして展開します。
+1. [Releases](https://github.com/Suzukeh/SettingPanel_Su/releases) から `SettingPanel_Su-v*.zip` をダウンロードして展開します。
 2. 以下の構成で AviUtl2 の `data` フォルダへ配置します。
 
 ```text
 data/
   Plugin/
-    EffectInspector_Su/
-      effect_inspector_Su.aux2
+    SettingPanel_Su/
+      SettingPanel_Su.aux2
   Script/
     Suzuke/
-      エフェクト設定表示(別レイヤー)_Su.obj2
-      エフェクト設定表示_Su.anm2
+      SettingPanelObj_Su.obj2
+      SettingPanel_Su.anm2
 ```
 
 3. AviUtl2 を起動し直すと、カスタムオブジェクト／アニメーション効果の **情報** ラベル配下に追加されます。初回起動時に「スクリプト・プラグインの追加」ダイアログが表示された場合は、内容を確認して **信頼して使用する** を選んでください。
-
-> `.obj2` と `.anm2` のベースファイル名を同じにすると AviUtl2 起動時に重複エラーになるため、カスタムオブジェクト側に `(別レイヤー)` を付けています。
 
 ## パラメータ概要
 
@@ -62,10 +60,10 @@ data/
 
 | グループ | 項目 | 内容 |
 |---|---|---|
-| 表示絞り込み | エフェクト番号 | `0`（全て）または 1 始まりの特定カードのみ表示 |
-| 表示絞り込み | エフェクト名フィルタ | カンマ区切りで部分一致するカードのみ表示 |
-| 表示絞り込み | 入出力を表示 / 入出力を統合表示 | 入力・出力項目の表示有無、および 1 枚のヘッダーへの統合切替 |
-| 表示絞り込み | 無効エフェクトを表示 | 無効化中のエフェクトをグレーアウト表示するかどうか |
+| 表示絞り込み | パネル番号 | `0`（全て）または 1 始まりの特定カードのみ表示 |
+| 表示絞り込み | 名前フィルタ | カンマ区切りで部分一致するカードのみ表示 |
+| 表示絞り込み | 基本設定を表示 / 基本設定を統合表示 | 入力・出力項目の表示有無、および 1 枚のヘッダーへの統合切替 |
+| 表示絞り込み | 無効項目を表示 | 無効化中のエフェクトをグレーアウト表示するかどうか |
 | 表示絞り込み | ヘッダーアイコン表示 | ヘッダー右端の 5 アイコンの表示有無 |
 | レイアウト・外観 | パネル幅 / UI倍率 | 論理幅（220〜1600）と描画倍率（0.5〜4.0） |
 | レイアウト・外観 | 最大高さ / スクロールY | パネル縦方向クリッピングとスクロール位置 |
@@ -74,21 +72,22 @@ data/
 
 ### 個別項目
 
-- **`エフェクト設定表示(別レイヤー)_Su.obj2`**: `対象指定`（上のレイヤー / 下のレイヤー / レイヤー番号指定）、`対象レイヤー`、`相対レイヤー数`
-- **`エフェクト設定表示_Su.anm2`**: `表示方法`（パネルのみ / 元画像に重ねる / 元画像の右 / 元画像の下）、`Xオフセット` / `Yオフセット`、`間隔`、`自身を一覧から除外`、`動画出力時は非表示`
+- **`SettingPanelObj_Su.obj2`**: `対象指定`（上のレイヤー / 下のレイヤー / レイヤー番号指定）、`対象レイヤー`、`相対レイヤー数`
+- **`SettingPanel_Su.anm2`**: `表示方法`（パネルのみ / 元画像に重ねる / 元画像の右 / 元画像の下）、`Xオフセット` / `Yオフセット`、`間隔`、`動画出力時は非表示`（常に適用位置より上の項目のみを表示）
 
 ## 他スクリプトからのモジュール利用
 
-`effect_inspector_Su.aux2` が読み込まれていれば、Lua スクリプトから `obj.module("effect_inspector_Su")` でデータ取得関数を呼び出せます。
+`SettingPanel_Su.aux2` が読み込まれていれば、Lua スクリプトから `obj.module("SettingPanel_Su")` でデータ取得関数を呼び出せます。
 
 ```lua
-local mod = obj.module("effect_inspector_Su")
+local mod = obj.module("SettingPanel_Su")
 local scene_frame = obj.frame_s + obj.frame
 
 -- 全エフェクト名（入力・フィルタ・出力）を配列で取得
 local names = mod.get_effect_names(obj.layer, scene_frame, obj.frame_s, obj.id)
 
 -- 構造化データ（カード・UI種別・現在値・フラグ等）を JSON 文字列で取得
+-- 第 5 引数に effect_id を渡すと、その位置より上の項目のみ返します（0 で全件）
 local json = mod.inspect_json(obj.layer, scene_frame, obj.frame_s, obj.id, obj.effect_id, {
     show_io = true,
     merge_io = true,
@@ -98,10 +97,10 @@ local json = mod.inspect_json(obj.layer, scene_frame, obj.frame_s, obj.id, obj.e
 
 公開関数一覧:
 
-- `render_panel(layer, scene_frame, frame_s, obj_id, self_effect_id, opts)` → `width, height, token`
+- `render_panel(layer, scene_frame, frame_s, obj_id, stop_at_effect_id, opts)` → `width, height, token`
 - `blit_panel(token, dst_ptr, width, height)` → `bool`
 - `get_effect_names(layer, scene_frame, frame_s, obj_id)` → `string[]`
-- `inspect_json(layer, scene_frame, frame_s, obj_id, self_effect_id, opts)` → `string`
+- `inspect_json(layer, scene_frame, frame_s, obj_id, stop_at_effect_id, opts)` → `string`
 
 ## ソースからのビルド
 
@@ -113,15 +112,15 @@ cargo test
 cargo build --release --target x86_64-pc-windows-msvc
 ```
 
-生成された `target/release/effect_inspector_su.dll` を `data/Plugin/EffectInspector_Su/effect_inspector_Su.aux2` にリネームして配置します。
+生成された `target/release/setting_panel_su.dll` を `data/Plugin/SettingPanel_Su/SettingPanel_Su.aux2` にリネームして配置します。
 
 配布用 zip を作成する場合:
 
 ```powershell
-python build_release.py --version v0.1.0 --dll path\to\effect_inspector_su.dll
+python build_release.py --version v0.1.0 --dll path\to\setting_panel_su.dll
 ```
 
-（`--dll` を省略した場合は `CARGO_TARGET_DIR` または `plugin-src/target/release/effect_inspector_su.dll` を自動検索します。）
+（`--dll` を省略した場合は `CARGO_TARGET_DIR` または `plugin-src/target/release/setting_panel_su.dll` を自動検索します。）
 
 ## 既知の制約
 
@@ -132,4 +131,4 @@ python build_release.py --version v0.1.0 --dll path\to\effect_inspector_su.dll
 
 ## ライセンス
 
-MIT License（[LICENSE](https://github.com/Suzukeh/EffectInspector_Su/blob/main/LICENSE)）
+MIT License（[LICENSE](https://github.com/Suzukeh/SettingPanel_Su/blob/main/LICENSE)）

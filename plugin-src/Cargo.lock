@@ -182,19 +182,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "effect-inspector-su"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "aviutl2",
- "image",
- "serde",
- "serde_json",
- "windows",
- "windows-numerics",
-]
-
-[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -604,6 +591,19 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "setting-panel-su"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "aviutl2",
+ "image",
+ "serde",
+ "serde_json",
+ "windows",
+ "windows-numerics",
 ]
 
 [[package]]
