@@ -4,7 +4,7 @@ AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対�
 
 汎用プラグイン兼スクリプトモジュール（`SettingPanel_Su.aux2`）と、別レイヤー参照用カスタムオブジェクト（`.obj2`）・自身参照用アニメーション効果（`.anm2`）の 2 種類のスクリプトで構成されています。
 
-<img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/framebuffer_dark.png" width="760" alt="フレームバッファ [基本出力] の描画例">
+<img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/framebuffer_dark.png" width="720" alt="フレームバッファ [基本出力] の描画例">
 
 > 掲載画像はすべて AviUtl ExEdit2（v2.1.24）実機での描画出力です。
 
@@ -27,9 +27,11 @@ AviUtl2（AviUtl ExEdit2）のオブジェクト設定画面を模して、対�
 - **他スクリプト向け Lua モジュール API** — 同一 DLL から `SettingPanel_Su` モジュールを公開し、エフェクト名一覧や構造化 JSON を取得可能
 
 <p>
-  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/animation_f40.png" width="460" alt="アニメーション追従とフィルタ・無効項目表示">
-  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/t3_anm2_above_only.png" width="460" alt="SettingPanel_Su.anm2 の適用位置より上のみ表示">
+  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/animation_f40.png" width="430" alt="アニメーション追従とフィルタ・無効項目表示">
+  <img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/anm2_above_only.png" width="430" alt="SettingPanel_Su.anm2 の適用位置より上のみ表示">
 </p>
+
+<img src="https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/refs/heads/main/docs/semitransparent.png" width="560" alt="背景不透明度 60% の半透明オーバーレイ例">
 
 ## 動作環境
 

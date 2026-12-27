@@ -1,0 +1,109 @@
+[
+  {
+    "id": "Suzuke.SettingPanel_Su",
+    "name": "SettingPanel_Su",
+    "type": "スクリプト",
+    "summary": "オブジェクトの基本設定とフィルタ効果の現在値をAviUtl2風パネルで描画（.obj2/.anm2＋.aux2）",
+    "description": "https://raw.githubusercontent.com/Suzukeh/SettingPanel_Su/main/README.md",
+    "author": "Suzuke",
+    "repoURL": "https://github.com/Suzukeh/SettingPanel_Su",
+    "latest-version": "v0.1.0",
+    "licenses": [
+      {
+        "type": "MIT",
+        "isCustom": false,
+        "copyrights": [
+          {
+            "years": "2026",
+            "holder": "Suzuke"
+          }
+        ],
+        "licenseBody": null
+      }
+    ],
+    "tags": [
+      "情報",
+      "UI",
+      "設定表示",
+      "アニメーション効果",
+      "カスタムオブジェクト"
+    ],
+    "dependencies": [],
+    "images": [
+      {
+        "thumbnail": "./image/Suzuke.SettingPanel_Su_thumbnail.png",
+        "infoImg": [
+          "./image/Suzuke.SettingPanel_Su_preview.png",
+          "./image/Suzuke.SettingPanel_Su_features.png"
+        ]
+      }
+    ],
+    "installer": {
+      "source": {
+        "direct": null,
+        "github": {
+          "owner": "Suzukeh",
+          "repo": "SettingPanel_Su",
+          "pattern": "^SettingPanel_Su-v.*\\.zip$"
+        }
+      },
+      "install": [
+        {
+          "action": "download"
+        },
+        {
+          "action": "extract"
+        },
+        {
+          "action": "copy",
+          "from": "{tmp}/Plugin/SettingPanel_Su/SettingPanel_Su.aux2",
+          "to": "{pluginsDir}/SettingPanel_Su"
+        },
+        {
+          "action": "copy",
+          "from": "{tmp}/Script/Suzuke/SettingPanelObj_Su.obj2",
+          "to": "{scriptsDir}/SettingPanel_Su"
+        },
+        {
+          "action": "copy",
+          "from": "{tmp}/Script/Suzuke/SettingPanel_Su.anm2",
+          "to": "{scriptsDir}/SettingPanel_Su"
+        }
+      ],
+      "uninstall": [
+        {
+          "action": "delete",
+          "path": "{pluginsDir}/SettingPanel_Su/SettingPanel_Su.aux2"
+        },
+        {
+          "action": "delete",
+          "path": "{scriptsDir}/SettingPanel_Su/SettingPanelObj_Su.obj2"
+        },
+        {
+          "action": "delete",
+          "path": "{scriptsDir}/SettingPanel_Su/SettingPanel_Su.anm2"
+        }
+      ]
+    },
+    "version": [
+      {
+        "version": "v0.1.0",
+        "release_date": "2026-12-27",
+        "file": [
+          {
+            "path": "{pluginsDir}/SettingPanel_Su/SettingPanel_Su.aux2",
+            "XXH3_128": "a1ccd6bbfae5f8a0ec03d978fbdfb422"
+          },
+          {
+            "path": "{scriptsDir}/SettingPanel_Su/SettingPanelObj_Su.obj2",
+            "XXH3_128": "88f5975ea8a79be8dd0f238ea0f5cdbe"
+          },
+          {
+            "path": "{scriptsDir}/SettingPanel_Su/SettingPanel_Su.anm2",
+            "XXH3_128": "40f26c5036537142de2b1524cb63f322"
+          }
+        ]
+      }
+    ]
+  }
+]
