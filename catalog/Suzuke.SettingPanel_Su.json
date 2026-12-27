@@ -90,7 +90,7 @@
       "file": [
         {
           "path": "{pluginsDir}/SettingPanel_Su/SettingPanel_Su.aux2",
-          "XXH3_128": "a1ccd6bbfae5f8a0ec03d978fbdfb422"
+          "XXH3_128": "117ef8ee8b9892636ad4cbda4eb7c364"
         },
         {
           "path": "{scriptsDir}/SettingPanel_Su/SettingPanelObj_Su.obj2",
@@ -98,7 +98,7 @@
         },
         {
           "path": "{scriptsDir}/SettingPanel_Su/SettingPanel_Su.anm2",
-          "XXH3_128": "40f26c5036537142de2b1524cb63f322"
+          "XXH3_128": "9f731da83dc9016584476c4523d68925"
         }
       ]
     }

@@ -4,8 +4,6 @@
 --select@display_mode:表示方法=0,パネルのみ=0,元画像に重ねる=1,元画像の右=2,元画像の下=3
 --track@offset_x:Xオフセット,-2000,2000,0,1
 --track@offset_y:Yオフセット,-2000,2000,0,1
---track@gap:間隔,0,400,24,1
---hide@gap:display_mode<2
 --check@hide_on_save:動画出力時は非表示,false
 
 --group:表示絞り込み,true
@@ -100,11 +98,11 @@ local px, py
 if display_mode == 1 then
     px, py = offset_x, offset_y
 elseif display_mode == 2 then
-    px = ow * 0.5 + gap + w * 0.5 + offset_x
+    px = ow * 0.5 + w * 0.5 + offset_x
     py = offset_y
 else
     px = offset_x
-    py = oh * 0.5 + gap + h * 0.5 + offset_y
+    py = oh * 0.5 + h * 0.5 + offset_y
 end
 
 local min_x = math.min(-ow * 0.5, px - w * 0.5)

@@ -38,7 +38,6 @@ const GROUP_HEIGHT: f32 = 20.0;
 const ROW_HEIGHT: f32 = 24.0;
 const MULTILINE_HEIGHT: f32 = 40.0;
 const SEPARATOR_HEIGHT: f32 = 14.0;
-const CARD_GAP: f32 = 4.0;
 const CARD_BOTTOM_PAD: f32 = 4.0;
 const CTRL_PAD_Y: f32 = 2.0;
 
@@ -142,10 +141,7 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
     let scale = opts.ui_scale.clamp(0.5, 4.0);
 
     let mut total_h = 0.0f32;
-    for (i, card) in snapshot.cards.iter().enumerate() {
-        if i > 0 {
-            total_h += CARD_GAP;
-        }
+    for card in &snapshot.cards {
         total_h += card_height(card);
     }
     if total_h < HEADER_HEIGHT {
@@ -291,15 +287,23 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
             M32: -opts.scroll_y * eff_scale,
         });
 
+        painter.fill_rect(0.0, 0.0, logical_w, total_h, theme.panel_bg)?;
+
         let mut y = 0.0f32;
         for (idx, card) in snapshot.cards.iter().enumerate() {
-            if idx > 0 {
-                y += CARD_GAP;
-            }
             let ch = card_height(card);
-            painter.draw_card(card, y, ch)?;
+            painter.draw_card(card, y, ch, idx > 0)?;
             y += ch;
         }
+
+        painter.stroke_rect(
+            0.0,
+            opts.scroll_y,
+            logical_w,
+            opts.scroll_y + visible_h,
+            theme.window_border,
+            1.0,
+        )?;
 
         rt.EndDraw(None, None).context("D2D EndDraw に失敗")?;
 
@@ -552,12 +556,27 @@ impl<'a> Painter<'a> {
         Ok(())
     }
 
-    fn draw_card(&self, card: &EffectCard, top: f32, height: f32) -> Result<()> {
+    fn draw_card(
+        &self,
+        card: &EffectCard,
+        top: f32,
+        height: f32,
+        draw_top_divider: bool,
+    ) -> Result<()> {
         let w = self.logical_w;
-        // カード本体背景
-        self.fill_rect(0.0, top, w, top + height, self.theme.panel_bg)?;
-        // ヘッダー背景
+        // ヘッダー背景（本体背景はパネル全体で連続描画済み）
         self.fill_rect(0.0, top, w, top + HEADER_HEIGHT, self.theme.header_bg)?;
+        if draw_top_divider {
+            self.draw_line(
+                0.0,
+                top + 0.5,
+                w,
+                top + 0.5,
+                self.theme.window_border,
+                1.0,
+                false,
+            )?;
+        }
 
         let text_col = if card.enabled {
             self.theme.text
@@ -607,8 +626,7 @@ impl<'a> Painter<'a> {
             y += rh;
         }
 
-        // カード外枠（控えめな 1px 枠）
-        self.stroke_rect(0.0, top, w, top + height, self.theme.window_border, 1.0)?;
+        let _ = height;
         Ok(())
     }
 
@@ -1189,5 +1207,69 @@ mod tests {
         let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample_panel.png");
         image::save_buffer(&out_path, &rgba, img.width, img.height, image::ColorType::Rgba8)
             .expect("save sample_panel.png failed");
+    }
+
+    #[test]
+    fn renders_stacked_cards_without_gap() {
+        let c0 = EffectCard {
+            title: "ぼかし".to_string(),
+            effect_names: vec!["ぼかし".to_string()],
+            effect_ids: vec![1],
+            enabled: true,
+            locked: false,
+            is_io_merged: false,
+            rows: vec![UiRow::Track {
+                label: "範囲".to_string(),
+                value: 24.0,
+                formatted: "24".to_string(),
+                norm_pos: 0.24,
+                has_motion: false,
+                motion_mode: None,
+                min: 0.0,
+                max: 100.0,
+            }],
+        };
+        let c1 = EffectCard {
+            title: "色調補正".to_string(),
+            effect_names: vec!["色調補正".to_string()],
+            effect_ids: vec![2],
+            enabled: false,
+            locked: false,
+            is_io_merged: false,
+            rows: vec![UiRow::Check {
+                label: "飽和する".to_string(),
+                checked: true,
+            }],
+        };
+        let expected_h = ((card_height(&c0) + card_height(&c1)) * 2.0).round() as u32;
+        let boundary_y = (card_height(&c0) * 2.0).round() as u32;
+
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            flags: ObjectFlags::default(),
+            cards: vec![c0, c1],
+        };
+        let opts = RenderOptions {
+            panel_width: 360.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            theme: Theme::dark(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("render failed");
+        assert_eq!(img.height, expected_h, "card gap should be zero");
+
+        let stride = (img.width * 4) as usize;
+        for y in (boundary_y - 2)..=(boundary_y + 2) {
+            let row = &img.bgra[(y as usize * stride)..((y as usize + 1) * stride)];
+            for (x, px) in row.chunks_exact(4).enumerate() {
+                assert_eq!(px[3], 255, "transparent pixel at ({x}, {y}) near card boundary");
+            }
+        }
     }
 }
