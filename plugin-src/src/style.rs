@@ -57,7 +57,6 @@ pub struct Theme {
     pub panel_bg: Rgba,
     pub header_bg: Rgba,
     pub window_border: Rgba,
-    pub grouping_bg: Rgba,
     pub grouping_sep: Rgba,
     pub button_body: Rgba,
     pub border: Rgba,
@@ -68,6 +67,8 @@ pub struct Theme {
     pub text: Rgba,
     pub text_disable: Rgba,
     pub accent: Rgba,
+    pub chevron: Rgba,
+    pub spin_arrow: Rgba,
     pub control_font: FontSpec,
     pub edit_font: FontSpec,
     pub item_header_width: f32,
@@ -108,7 +109,6 @@ impl Theme {
             panel_bg: Rgba::from_hex(0x202020),
             header_bg: Rgba::from_hex(0x2a2a2a),
             window_border: Rgba::from_hex(0x585858),
-            grouping_bg: Rgba::from_hex(0x383838),
             grouping_sep: Rgba::from_hex(0x4c4c4c),
             button_body: Rgba::from_hex(0x484848),
             border: Rgba::from_hex(0x909090),
@@ -119,6 +119,8 @@ impl Theme {
             text: Rgba::from_hex(0xffffff),
             text_disable: Rgba::from_hex(0x909090),
             accent: Rgba::from_hex(0x8080e0),
+            chevron: Rgba::from_hex(0x3a3a3a),
+            spin_arrow: Rgba::from_hex(0x454545),
             control_font: FontSpec {
                 family: "Yu Gothic UI".to_string(),
                 size: 13.0,
@@ -128,7 +130,7 @@ impl Theme {
                 size: 13.0,
             },
             item_header_width: 96.0,
-            item_height: 22.0,
+            item_height: 24.0,
         }
     }
 
@@ -138,33 +140,45 @@ impl Theme {
             ThemeMode::AviUtl2 => Self::from_aviutl2_config().unwrap_or_else(Self::default_aviutl2),
             ThemeMode::Custom => {
                 let mut t = Self::default_aviutl2();
-                if let Some(bg) = custom.bg {
-                    t.header_bg = Rgba::from_hex(bg);
-                    t.track_bg = darken(t.header_bg, 1.15);
-                }
                 if let Some(panel) = custom.panel {
                     t.panel_bg = Rgba::from_hex(panel);
-                    t.button_body = lighten(t.panel_bg, 8);
-                    t.grouping_bg = lighten(t.panel_bg, 14);
+                    if is_light(t.panel_bg) {
+                        t.button_body = shift_luma(t.panel_bg, -14);
+                        t.thumb_body = shift_luma(t.panel_bg, -64);
+                    } else {
+                        t.button_body = shift_luma(t.panel_bg, 12);
+                    }
+                }
+                if let Some(bg) = custom.bg {
+                    t.header_bg = Rgba::from_hex(bg);
+                    t.track_bg = if is_light(t.header_bg) {
+                        shift_luma(t.header_bg, -16)
+                    } else {
+                        scale_rgb(t.header_bg, 1.15)
+                    };
                 }
                 if let Some(border) = custom.border {
                     t.border = Rgba::from_hex(border);
-                    t.track_border = darken(t.border, 0.85);
-                    t.window_border = darken(t.border, 0.72);
-                    t.grouping_sep = darken(t.border, 0.65);
+                    if is_light(t.panel_bg) {
+                        t.track_border = blend(t.border, t.panel_bg, 0.15);
+                        t.window_border = blend(t.border, t.text, 0.15);
+                        t.grouping_sep = blend(t.border, t.panel_bg, 0.35);
+                    } else {
+                        t.track_border = scale_rgb(t.border, 0.85);
+                        t.window_border = scale_rgb(t.border, 0.72);
+                        t.grouping_sep = scale_rgb(t.border, 0.65);
+                    }
                 }
                 if let Some(text) = custom.text {
                     t.text = Rgba::from_hex(text);
-                    t.text_disable = Rgba::rgb(
-                        ((t.text.r as u16 + t.panel_bg.r as u16) / 2) as u8,
-                        ((t.text.g as u16 + t.panel_bg.g as u16) / 2) as u8,
-                        ((t.text.b as u16 + t.panel_bg.b as u16) / 2) as u8,
-                    );
+                    t.text_disable = blend(t.text, t.panel_bg, 0.50);
                 }
                 if let Some(accent) = custom.accent {
                     t.accent = Rgba::from_hex(accent);
                     t.slider_cursor = t.accent;
                 }
+                t.chevron = blend(t.header_bg, t.text, 0.30);
+                t.spin_arrow = blend(t.panel_bg, t.text, 0.25);
                 t
             }
         };
@@ -172,7 +186,6 @@ impl Theme {
         let a = (bg_alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
         theme.panel_bg = theme.panel_bg.with_alpha(a);
         theme.header_bg = theme.header_bg.with_alpha(a);
-        theme.grouping_bg = theme.grouping_bg.with_alpha(((a as f32) * 0.92).round() as u8);
         theme
     }
 
@@ -184,13 +197,13 @@ impl Theme {
             let mut theme = Self::default_aviutl2();
             if let Some(c) = cfg_color("Background") {
                 theme.panel_bg = c;
-                theme.header_bg = darken(c, 0.80);
+                theme.header_bg = shift_luma(c, if is_light(c) { -16 } else { 18 });
+            }
+            if let Some(c) = cfg_color("TitleHeader") {
+                theme.header_bg = c;
             }
             if let Some(c) = cfg_color("WindowBorder") {
                 theme.window_border = c;
-            }
-            if let Some(c) = cfg_color("Grouping") {
-                theme.grouping_bg = c;
             }
             if let Some(c) = cfg_color("GroupingSeparator") {
                 theme.grouping_sep = c;
@@ -200,7 +213,11 @@ impl Theme {
             }
             if let Some(c) = cfg_color("Border") {
                 theme.border = c;
-                theme.track_border = darken(c, 0.85);
+                theme.track_border = if is_light(theme.panel_bg) {
+                    blend(c, theme.panel_bg, 0.15)
+                } else {
+                    scale_rgb(c, 0.85)
+                };
             }
             if let Some(c) = cfg_color("TrackBarRange") {
                 theme.track_bg = c;
@@ -244,8 +261,10 @@ impl Theme {
             if let Ok(h) = aviutl2::config::get_layout_size("SettingItemHeight")
                 && h >= 16
             {
-                theme.item_height = h as f32;
+                theme.item_height = (h as f32 + 2.0).clamp(20.0, 40.0);
             }
+            theme.chevron = blend(theme.header_bg, theme.text, 0.25);
+            theme.spin_arrow = blend(theme.panel_bg, theme.text, 0.22);
             theme
         })
         .ok()
@@ -259,7 +278,22 @@ fn cfg_color(key: &str) -> Option<Rgba> {
     }
 }
 
-fn darken(c: Rgba, factor: f32) -> Rgba {
+fn is_light(c: Rgba) -> bool {
+    (c.r as u32 * 299 + c.g as u32 * 587 + c.b as u32 * 114) >= 128_000
+}
+
+fn blend(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    let inv = 1.0 - t;
+    Rgba {
+        r: (a.r as f32 * inv + b.r as f32 * t).round().clamp(0.0, 255.0) as u8,
+        g: (a.g as f32 * inv + b.g as f32 * t).round().clamp(0.0, 255.0) as u8,
+        b: (a.b as f32 * inv + b.b as f32 * t).round().clamp(0.0, 255.0) as u8,
+        a: a.a,
+    }
+}
+
+fn scale_rgb(c: Rgba, factor: f32) -> Rgba {
     let f = factor.clamp(0.0, 2.0);
     Rgba {
         r: ((c.r as f32 * f).round().clamp(0.0, 255.0)) as u8,
@@ -269,11 +303,35 @@ fn darken(c: Rgba, factor: f32) -> Rgba {
     }
 }
 
-fn lighten(c: Rgba, delta: i16) -> Rgba {
+fn shift_luma(c: Rgba, delta: i16) -> Rgba {
     Rgba {
         r: (c.r as i16 + delta).clamp(0, 255) as u8,
         g: (c.g as i16 + delta).clamp(0, 255) as u8,
         b: (c.b as i16 + delta).clamp(0, 255) as u8,
         a: c.a,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_light_theme_keeps_contrast() {
+        let custom = CustomColors {
+            bg: Some(0xffffff),
+            panel: Some(0xf5f5f5),
+            border: Some(0xb0b0b0),
+            text: Some(0x202020),
+            accent: Some(0x2060e0),
+        };
+        let t = Theme::resolve(ThemeMode::Custom, 1.0, custom);
+        assert_ne!(t.track_bg, t.header_bg);
+        assert_ne!(t.button_body, t.panel_bg);
+        assert_ne!(t.chevron, t.header_bg);
+        assert_ne!(t.spin_arrow, t.panel_bg);
+        assert_ne!(t.text_disable, t.text);
+        assert!(t.button_body.r < t.panel_bg.r);
+        assert!(t.track_bg.r < t.header_bg.r);
     }
 }

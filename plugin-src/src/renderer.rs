@@ -15,9 +15,10 @@ use windows::Win32::Graphics::Direct2D::{
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
-    DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
-    DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+    DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER,
+    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP, DWriteCreateFactory, IDWriteFactory,
+    IDWriteTextFormat,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Imaging::{
@@ -36,8 +37,6 @@ use crate::style::{Rgba, Theme};
 const MAX_TEXTURE_DIM: u32 = 4096;
 const HEADER_HEIGHT: f32 = 26.0;
 const GROUP_HEIGHT: f32 = 20.0;
-const ROW_HEIGHT: f32 = 24.0;
-const MULTILINE_HEIGHT: f32 = 40.0;
 const SEPARATOR_HEIGHT: f32 = 14.0;
 const CARD_BOTTOM_PAD: f32 = 4.0;
 const CTRL_PAD_Y: f32 = 2.0;
@@ -132,35 +131,36 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-fn card_height(card: &EffectCard) -> f32 {
+fn card_height(card: &EffectCard, row_h: f32) -> f32 {
     let mut h = HEADER_HEIGHT;
     if card.rows.is_empty() {
         return h + CARD_BOTTOM_PAD;
     }
     for row in &card.rows {
-        h += row_height(row);
+        h += row_height(row, row_h);
     }
     h + CARD_BOTTOM_PAD
 }
 
-fn row_height(row: &UiRow) -> f32 {
+fn row_height(row: &UiRow, row_h: f32) -> f32 {
     match row {
         UiRow::GroupHeader { .. } => GROUP_HEIGHT,
         UiRow::Separator { .. } => SEPARATOR_HEIGHT,
         UiRow::Text {
             multiline: true, ..
-        } => MULTILINE_HEIGHT,
-        _ => ROW_HEIGHT,
+        } => (row_h * 1.67).round().max(36.0),
+        _ => row_h,
     }
 }
 
 pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Result<RenderedImage> {
     let logical_w = opts.panel_width.clamp(220.0, 1600.0);
     let scale = opts.ui_scale.clamp(0.5, 4.0);
+    let row_h = opts.theme.item_height.clamp(18.0, 40.0);
 
     let mut total_h = 0.0f32;
     for card in &snapshot.cards {
-        total_h += card_height(card);
+        total_h += card_height(card, row_h);
     }
     if total_h < HEADER_HEIGHT {
         total_h = HEADER_HEIGHT;
@@ -171,12 +171,16 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
     } else {
         total_h
     };
+    let max_scroll = (total_h - visible_h).max(0.0);
+    let clamped_scroll_y = opts.scroll_y.clamp(0.0, max_scroll);
 
-    let phys_w = ((logical_w * scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
-    let phys_h = ((visible_h * scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
-    let effective_scale_x = phys_w as f32 / logical_w;
-    let effective_scale_y = phys_h as f32 / visible_h;
-    let eff_scale = effective_scale_x.min(effective_scale_y);
+    let eff_scale = scale
+        .min(MAX_TEXTURE_DIM as f32 / logical_w)
+        .min(MAX_TEXTURE_DIM as f32 / visible_h);
+    let phys_w = ((logical_w * eff_scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
+    let phys_h = ((visible_h * eff_scale).round().max(1.0) as u32).min(MAX_TEXTURE_DIM);
+    let render_scale_x = phys_w as f32 / logical_w;
+    let render_scale_y = phys_h as f32 / visible_h;
 
     let bgra = with_factories(|fx| unsafe {
         let bitmap = fx
@@ -276,6 +280,22 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
             DWRITE_TEXT_ALIGNMENT_LEADING,
             true,
         )?;
+        let fmt_compact_center = make_text_format(
+            &fx.dwrite,
+            &theme.edit_font.family,
+            (theme.edit_font.size - 1.5).max(9.0),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_CENTER,
+            false,
+        )?;
+        let fmt_compact_left = make_text_format(
+            &fx.dwrite,
+            &theme.control_font.family,
+            (theme.control_font.size - 2.0).max(9.0),
+            DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_LEADING,
+            false,
+        )?;
 
         let painter = Painter {
             fx,
@@ -289,8 +309,11 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
             fmt_value_center,
             fmt_value_left,
             fmt_value_multi,
+            fmt_compact_center,
+            fmt_compact_left,
             logical_w,
             header_w: theme.item_header_width.min((logical_w * 0.34).max(60.0)),
+            row_h,
             show_header_icons: opts.show_header_icons,
             track_display: opts.track_display,
         };
@@ -298,28 +321,30 @@ pub fn render_snapshot(snapshot: &ObjectSnapshot, opts: &RenderOptions) -> Resul
         rt.BeginDraw();
         rt.Clear(Some(&Rgba { r: 0, g: 0, b: 0, a: 0 }.to_d2d()));
         rt.SetTransform(&Matrix3x2 {
-            M11: eff_scale,
+            M11: render_scale_x,
             M12: 0.0,
             M21: 0.0,
-            M22: eff_scale,
+            M22: render_scale_y,
             M31: 0.0,
-            M32: -opts.scroll_y * eff_scale,
+            M32: -clamped_scroll_y * render_scale_y,
         });
 
-        painter.fill_rect(0.0, 0.0, logical_w, total_h, theme.panel_bg)?;
-
-        let mut y = 0.0f32;
-        for (idx, card) in snapshot.cards.iter().enumerate() {
-            let ch = card_height(card);
-            painter.draw_card(card, y, ch, idx > 0)?;
-            y += ch;
+        if snapshot.cards.is_empty() {
+            painter.fill_rect(0.0, 0.0, logical_w, total_h, theme.panel_bg)?;
+        } else {
+            let mut y = 0.0f32;
+            for (idx, card) in snapshot.cards.iter().enumerate() {
+                let ch = card_height(card, row_h);
+                painter.draw_card(card, y, ch, idx > 0)?;
+                y += ch;
+            }
         }
 
         painter.stroke_rect(
             0.0,
-            opts.scroll_y,
+            clamped_scroll_y,
             logical_w,
-            opts.scroll_y + visible_h,
+            clamped_scroll_y + visible_h,
             theme.window_border,
             1.0,
         )?;
@@ -382,7 +407,11 @@ fn make_text_format(
     };
     unsafe {
         let _ = fmt.SetTextAlignment(align);
-        let _ = fmt.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        let _ = fmt.SetParagraphAlignment(if multiline {
+            DWRITE_PARAGRAPH_ALIGNMENT_NEAR
+        } else {
+            DWRITE_PARAGRAPH_ALIGNMENT_CENTER
+        });
         let _ = fmt.SetWordWrapping(if multiline {
             DWRITE_WORD_WRAPPING_WRAP
         } else {
@@ -412,8 +441,11 @@ struct Painter<'a> {
     fmt_value_center: IDWriteTextFormat,
     fmt_value_left: IDWriteTextFormat,
     fmt_value_multi: IDWriteTextFormat,
+    fmt_compact_center: IDWriteTextFormat,
+    fmt_compact_left: IDWriteTextFormat,
     logical_w: f32,
     header_w: f32,
+    row_h: f32,
     show_header_icons: bool,
     track_display: TrackDisplayMode,
 }
@@ -471,10 +503,8 @@ impl<'a> Painter<'a> {
 
     fn draw_line(
         &self,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
+        p0: (f32, f32),
+        p1: (f32, f32),
         color: Rgba,
         width: f32,
         round: bool,
@@ -482,8 +512,8 @@ impl<'a> Painter<'a> {
         let b = self.brush(color)?;
         unsafe {
             self.rt.DrawLine(
-                Vector2 { X: x0, Y: y0 },
-                Vector2 { X: x1, Y: y1 },
+                Vector2 { X: p0.0, Y: p0.1 },
+                Vector2 { X: p1.0, Y: p1.1 },
                 &b,
                 width,
                 if round { Some(self.stroke_round) } else { None },
@@ -532,9 +562,9 @@ impl<'a> Painter<'a> {
             1.3,
         )?;
         // つば（斜め線）
-        self.draw_line(cx - 0.6, cy - 3.6, cx + 3.6, cy + 0.6, color, 1.5, true)?;
+        self.draw_line((cx - 0.6, cy - 3.6), (cx + 3.6, cy + 0.6), color, 1.5, true)?;
         // 球部（丸端太線）
-        self.draw_line(cx + 1.7, cy - 1.7, cx + 4.3, cy - 4.3, color, 3.6, true)?;
+        self.draw_line((cx + 1.7, cy - 1.7), (cx + 4.3, cy - 4.3), color, 3.6, true)?;
         Ok(())
     }
 
@@ -552,8 +582,8 @@ impl<'a> Painter<'a> {
                 None,
             );
         }
-        self.draw_line(cx, cy, cx, cy - 3.3, color, 1.35, true)?;
-        self.draw_line(cx, cy, cx + 2.5, cy + 1.5, color, 1.35, true)?;
+        self.draw_line((cx, cy), (cx, cy - 3.3), color, 1.35, true)?;
+        self.draw_line((cx, cy), (cx + 2.5, cy + 1.5), color, 1.35, true)?;
         Ok(())
     }
 
@@ -583,12 +613,10 @@ impl<'a> Painter<'a> {
         &self,
         text: &str,
         fmt: &IDWriteTextFormat,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
+        rect: [f32; 4],
         color: Rgba,
     ) -> Result<()> {
+        let [x0, y0, x1, y1] = rect;
         if text.is_empty() || x1 <= x0 || y1 <= y0 {
             return Ok(());
         }
@@ -671,14 +699,15 @@ impl<'a> Painter<'a> {
         draw_top_divider: bool,
     ) -> Result<()> {
         let w = self.logical_w;
-        // ヘッダー背景（本体背景はパネル全体で連続描画済み）
+        // 半透明時の二重合成を防ぐためヘッダーと本体領域を重なりなく塗る
         self.fill_rect(0.0, top, w, top + HEADER_HEIGHT, self.theme.header_bg)?;
+        if height > HEADER_HEIGHT {
+            self.fill_rect(0.0, top + HEADER_HEIGHT, w, top + height, self.theme.panel_bg)?;
+        }
         if draw_top_divider {
             self.draw_line(
-                0.0,
-                top + 0.5,
-                w,
-                top + 0.5,
+                (0.0, top + 0.5),
+                (w, top + 0.5),
                 self.theme.window_border,
                 1.0,
                 false,
@@ -698,46 +727,48 @@ impl<'a> Painter<'a> {
             &[(5.5, cy - 2.5), (12.5, cy - 2.5), (9.0, cy + 3.5)],
             true,
             true,
-            Rgba::from_hex(0x3a3a3a),
+            self.theme.chevron,
             1.0,
         )?;
 
-        // タイトル
-        let title_right = if self.show_header_icons {
+        // タイトル（オブジェクト本体カードは 5 アイコン、フィルタはリンク無しの 4 アイコン）
+        let show_link_icon = card.is_object_base;
+        let title_right = if !self.show_header_icons {
+            w - 10.0
+        } else if show_link_icon {
             w - 118.0
         } else {
-            w - 10.0
+            w - 97.0
         };
         self.draw_text(
             &card.title,
             &self.fmt_title,
-            22.0,
-            top,
-            title_right,
-            top + HEADER_HEIGHT,
+            [22.0, top, title_right, top + HEADER_HEIGHT],
             text_col,
         )?;
 
-        // 右側ヘッダーアイコン 5 個（リンク・メニュー・リセット・鍵・チェック）
+        // 右側ヘッダーアイコン（本体 5 個 / フィルタ 4 個）
         if self.show_header_icons {
-            self.draw_header_icons(top, card.enabled, card.locked)?;
+            self.draw_header_icons(top, card.enabled, card.locked, show_link_icon)?;
         }
 
         // 各行
         let mut y = top + HEADER_HEIGHT;
-        for (i, row) in card.rows.iter().enumerate() {
-            let rh = row_height(row);
-            // 交互にうっすら帯を付けず、添付画像通りチェックボックス行の最後の行だけ控えめなハイライト無しで整列
-            let _ = i;
+        for row in &card.rows {
+            let rh = row_height(row, self.row_h);
             self.draw_row(row, y, rh, card.enabled, muted)?;
             y += rh;
         }
-
-        let _ = height;
         Ok(())
     }
 
-    fn draw_header_icons(&self, top: f32, enabled: bool, locked: bool) -> Result<()> {
+    fn draw_header_icons(
+        &self,
+        top: f32,
+        enabled: bool,
+        locked: bool,
+        show_link: bool,
+    ) -> Result<()> {
         let cy = top + HEADER_HEIGHT * 0.5;
         let bright = self.theme.text;
         let dim = self.theme.text_disable;
@@ -806,10 +837,14 @@ impl<'a> Painter<'a> {
         for row_i in -1..=1 {
             let yy = cy + (row_i as f32) * 3.8;
             self.fill_rect(mx, yy - 0.9, mx + 1.9, yy + 0.9, bright)?;
-            self.draw_line(mx + 3.8, yy, mx + 11.5, yy, bright, 1.5, true)?;
+            self.draw_line((mx + 3.8, yy), (mx + 11.5, yy), bright, 1.5, true)?;
         }
 
-        // 5. リンク（斜め鎖 2 輪）
+        if !show_link {
+            return Ok(());
+        }
+
+        // 5. リンク（斜め鎖 2 輪・オブジェクト本体カードのみ）
         let kx = mx - 21.0;
         let link_cx = kx + 6.0;
         let prev_xf = unsafe {
@@ -908,10 +943,8 @@ impl<'a> Painter<'a> {
         match row {
             UiRow::GroupHeader { label } => {
                 self.draw_line(
-                    pad_x,
-                    y + 0.5,
-                    right_x1,
-                    y + 0.5,
+                    (pad_x, y + 0.5),
+                    (right_x1, y + 0.5),
                     self.theme.grouping_sep,
                     1.0,
                     false,
@@ -931,25 +964,20 @@ impl<'a> Painter<'a> {
                 self.draw_text(
                     label,
                     &self.fmt_group,
-                    pad_x + 28.0,
-                    y + 1.0,
-                    right_x1,
-                    y + rh,
+                    [pad_x + 28.0, y + 1.0, right_x1, y + rh],
                     muted,
                 )?;
             }
             UiRow::Separator { label } => {
                 let sy = y + rh * 0.5;
                 if label.is_empty() {
-                    self.draw_line(pad_x, sy, right_x1, sy, self.theme.grouping_sep, 1.0, false)?;
+                    self.draw_line((pad_x, sy), (right_x1, sy), self.theme.grouping_sep, 1.0, false)?;
                 } else {
                     let lw = (label.chars().count() as f32 * 9.5 + 8.0).min(self.logical_w * 0.5);
-                    self.draw_text(label, &self.fmt_group, pad_x, y, pad_x + lw, y + rh, muted)?;
+                    self.draw_text(label, &self.fmt_group, [pad_x, y, pad_x + lw, y + rh], muted)?;
                     self.draw_line(
-                        pad_x + lw + 4.0,
-                        sy,
-                        right_x1,
-                        sy,
+                        (pad_x + lw + 4.0, sy),
+                        (right_x1, sy),
                         self.theme.grouping_sep,
                         1.0,
                         false,
@@ -968,7 +996,7 @@ impl<'a> Painter<'a> {
                 end_norm_pos,
                 ..
             } => {
-                let arrow_col = Rgba::from_hex(0x454545);
+                let arrow_col = self.theme.spin_arrow;
                 if self.track_display == TrackDisplayMode::AviUtl2 && *has_motion {
                     // 1. 左ボタン（通常枠線＋時間制御時は右端に時計アイコン）
                     self.fill_rect(btn_x0, ctrl_y0, btn_x1, ctrl_y1, self.theme.button_body)?;
@@ -977,10 +1005,7 @@ impl<'a> Painter<'a> {
                         self.draw_text(
                             label,
                             &self.fmt_label_center,
-                            btn_x0 + 2.0,
-                            ctrl_y0,
-                            (btn_x1 - 18.0).max(btn_x0 + 20.0),
-                            ctrl_y1,
+                            [btn_x0 + 2.0, ctrl_y0, (btn_x1 - 18.0).max(btn_x0 + 20.0), ctrl_y1],
                             text_col,
                         )?;
                         self.draw_clock_icon(btn_x1 - 10.0, ctrl_cy, text_col)?;
@@ -988,10 +1013,7 @@ impl<'a> Painter<'a> {
                         self.draw_text(
                             label,
                             &self.fmt_label_center,
-                            btn_x0 + 2.0,
-                            ctrl_y0,
-                            btn_x1 - 2.0,
-                            ctrl_y1,
+                            [btn_x0 + 2.0, ctrl_y0, btn_x1 - 2.0, ctrl_y1],
                             text_col,
                         )?;
                     }
@@ -1011,12 +1033,12 @@ impl<'a> Painter<'a> {
                     if l_x1 > l_x0 + 14.0 {
                         // 左半分（現在区間の始点値）
                         self.fill_rect(l_x0, ctrl_y0, l_x1, ctrl_y1, self.theme.track_bg)?;
-                        self.draw_line(l_x0, ctrl_y0 + 0.5, l_x1, ctrl_y0 + 0.5, self.theme.track_border, 1.0, false)?;
-                        self.draw_line(l_x0, ctrl_y1 - 0.5, l_x1, ctrl_y1 - 0.5, self.theme.track_border, 1.0, false)?;
+                        self.draw_line((l_x0, ctrl_y0 + 0.5), (l_x1, ctrl_y0 + 0.5), self.theme.track_border, 1.0, false)?;
+                        self.draw_line((l_x0, ctrl_y1 - 0.5), (l_x1, ctrl_y1 - 0.5), self.theme.track_border, 1.0, false)?;
                         for dx in [0.5f32, 3.5] {
-                            self.draw_line(l_x0 + dx, ctrl_y0, l_x0 + dx, ctrl_y1, self.theme.border, 1.0, false)?;
+                            self.draw_line((l_x0 + dx, ctrl_y0), (l_x0 + dx, ctrl_y1), self.theme.border, 1.0, false)?;
                         }
-                        self.draw_line(l_x1 - 0.5, ctrl_y0, l_x1 - 0.5, ctrl_y1, self.theme.border, 1.0, false)?;
+                        self.draw_line((l_x1 - 0.5, ctrl_y0), (l_x1 - 0.5, ctrl_y1), self.theme.border, 1.0, false)?;
                         let inner_l0 = l_x0 + 5.0;
                         let inner_l1 = (l_x1 - 2.5).max(inner_l0);
                         let tl = start_norm_pos.clamp(0.0, 1.0);
@@ -1025,21 +1047,18 @@ impl<'a> Painter<'a> {
                         self.draw_text(
                             start_formatted,
                             &self.fmt_value_center,
-                            l_x0 + 4.0,
-                            ctrl_y0,
-                            l_x1 - 2.0,
-                            ctrl_y1,
+                            [l_x0 + 4.0, ctrl_y0, l_x1 - 2.0, ctrl_y1],
                             text_col,
                         )?;
                     }
                     if r_x1 > r_x0 + 14.0 {
                         // 右半分（現在区間の終点値）
                         self.fill_rect(r_x0, ctrl_y0, r_x1, ctrl_y1, self.theme.track_bg)?;
-                        self.draw_line(r_x0, ctrl_y0 + 0.5, r_x1, ctrl_y0 + 0.5, self.theme.track_border, 1.0, false)?;
-                        self.draw_line(r_x0, ctrl_y1 - 0.5, r_x1, ctrl_y1 - 0.5, self.theme.track_border, 1.0, false)?;
-                        self.draw_line(r_x0 + 0.5, ctrl_y0, r_x0 + 0.5, ctrl_y1, self.theme.border, 1.0, false)?;
+                        self.draw_line((r_x0, ctrl_y0 + 0.5), (r_x1, ctrl_y0 + 0.5), self.theme.track_border, 1.0, false)?;
+                        self.draw_line((r_x0, ctrl_y1 - 0.5), (r_x1, ctrl_y1 - 0.5), self.theme.track_border, 1.0, false)?;
+                        self.draw_line((r_x0 + 0.5, ctrl_y0), (r_x0 + 0.5, ctrl_y1), self.theme.border, 1.0, false)?;
                         for dx in [0.5f32, 3.5] {
-                            self.draw_line(r_x1 - dx, ctrl_y0, r_x1 - dx, ctrl_y1, self.theme.border, 1.0, false)?;
+                            self.draw_line((r_x1 - dx, ctrl_y0), (r_x1 - dx, ctrl_y1), self.theme.border, 1.0, false)?;
                         }
                         let inner_r0 = r_x0 + 2.5;
                         let inner_r1 = (r_x1 - 5.0).max(inner_r0);
@@ -1049,10 +1068,7 @@ impl<'a> Painter<'a> {
                         self.draw_text(
                             end_formatted,
                             &self.fmt_value_center,
-                            r_x0 + 2.0,
-                            ctrl_y0,
-                            r_x1 - 4.0,
-                            ctrl_y1,
+                            [r_x0 + 2.0, ctrl_y0, r_x1 - 4.0, ctrl_y1],
                             text_col,
                         )?;
                     }
@@ -1071,10 +1087,7 @@ impl<'a> Painter<'a> {
                     self.draw_text(
                         label,
                         &self.fmt_label_center,
-                        btn_x0 + 3.0,
-                        ctrl_y0,
-                        btn_x1 - 3.0,
-                        ctrl_y1,
+                        [btn_x0 + 3.0, ctrl_y0, btn_x1 - 3.0, ctrl_y1],
                         text_col,
                     )?;
 
@@ -1083,38 +1096,30 @@ impl<'a> Painter<'a> {
                     if bar_x1 > bar_x0 + 20.0 {
                         self.fill_rect(bar_x0, ctrl_y0, bar_x1, ctrl_y1, self.theme.track_bg)?;
                         self.draw_line(
-                            bar_x0,
-                            ctrl_y0 + 0.5,
-                            bar_x1,
-                            ctrl_y0 + 0.5,
+                            (bar_x0, ctrl_y0 + 0.5),
+                            (bar_x1, ctrl_y0 + 0.5),
                             self.theme.track_border,
                             1.0,
                             false,
                         )?;
                         self.draw_line(
-                            bar_x0,
-                            ctrl_y1 - 0.5,
-                            bar_x1,
-                            ctrl_y1 - 0.5,
+                            (bar_x0, ctrl_y1 - 0.5),
+                            (bar_x1, ctrl_y1 - 0.5),
                             self.theme.track_border,
                             1.0,
                             false,
                         )?;
                         for dx in [0.5f32, 3.5] {
                             self.draw_line(
-                                bar_x0 + dx,
-                                ctrl_y0,
-                                bar_x0 + dx,
-                                ctrl_y1,
+                                (bar_x0 + dx, ctrl_y0),
+                                (bar_x0 + dx, ctrl_y1),
                                 self.theme.border,
                                 1.0,
                                 false,
                             )?;
                             self.draw_line(
-                                bar_x1 - dx,
-                                ctrl_y0,
-                                bar_x1 - dx,
-                                ctrl_y1,
+                                (bar_x1 - dx, ctrl_y0),
+                                (bar_x1 - dx, ctrl_y1),
                                 self.theme.border,
                                 1.0,
                                 false,
@@ -1141,15 +1146,12 @@ impl<'a> Painter<'a> {
                         self.draw_text(
                             formatted,
                             &self.fmt_value_center,
-                            bar_x0 + 4.0,
-                            ctrl_y0,
-                            bar_x1 - 4.0,
-                            ctrl_y1,
+                            [bar_x0 + 4.0, ctrl_y0, bar_x1 - 4.0, ctrl_y1],
                             text_col,
                         )?;
                     }
 
-                    // 右端 < > 微調整ボタン（グレー三角）
+                    // 右端 < > 微調整ボタン（テーマ連動三角）
                     self.draw_spin_arrows(right_x1 - 15.0, ctrl_cy, arrow_col)?;
                 }
             }
@@ -1158,10 +1160,7 @@ impl<'a> Painter<'a> {
                 self.draw_text(
                     label,
                     &self.fmt_label_center,
-                    btn_x0,
-                    ctrl_y0,
-                    btn_x1,
-                    ctrl_y1,
+                    [btn_x0, ctrl_y0, btn_x1, ctrl_y1],
                     text_col,
                 )?;
                 // 右ドロップダウンボックス
@@ -1172,10 +1171,7 @@ impl<'a> Painter<'a> {
                 self.draw_text(
                     value,
                     &self.fmt_value_left,
-                    box_x0 + 6.0,
-                    ctrl_y0,
-                    box_x1 - 20.0,
-                    ctrl_y1,
+                    [box_x0 + 6.0, ctrl_y0, box_x1 - 20.0, ctrl_y1],
                     text_col,
                 )?;
                 // 右端 ▼
@@ -1193,21 +1189,18 @@ impl<'a> Painter<'a> {
                 )?;
             }
             UiRow::Check { label, checked } => {
-                let sz = 20.0;
+                let sz = (rh - 4.0).clamp(14.0, 20.0);
                 let cx0 = pad_x + 1.0;
                 let cy0 = y + (rh - sz) * 0.5;
                 self.fill_rect(cx0, cy0, cx0 + sz, cy0 + sz, self.theme.button_body)?;
                 self.stroke_rect(cx0, cy0, cx0 + sz, cy0 + sz, self.theme.border, 1.0)?;
                 if *checked {
-                    self.draw_checkmark(cx0 + 4.0, cy0 + 4.5, 11.5, text_col, 2.2)?;
+                    self.draw_checkmark(cx0 + sz * 0.2, cy0 + sz * 0.22, sz * 0.58, text_col, 2.0)?;
                 }
                 self.draw_text(
                     label,
                     &self.fmt_label_left,
-                    cx0 + sz + 14.0,
-                    y,
-                    right_x1,
-                    y + rh,
+                    [cx0 + sz + 14.0, y, right_x1, y + rh],
                     text_col,
                 )?;
             }
@@ -1219,35 +1212,48 @@ impl<'a> Painter<'a> {
                 self.draw_text(
                     label,
                     &self.fmt_label_center,
-                    btn_x0 + 2.0,
-                    ctrl_y0,
-                    (btn_x1 - 16.0).max(btn_x0 + 20.0),
-                    ctrl_y1,
+                    [btn_x0 + 2.0, ctrl_y0, (btn_x1 - 16.0).max(btn_x0 + 20.0), ctrl_y1],
                     text_col,
                 )?;
                 self.draw_rgb_icon(btn_x1 - 9.5, ctrl_cy, card_enabled)?;
 
+                // 狭いパネル幅（220〜280px）でも RGB 数値が消えにくいよう間隔と幅を自動調整
+                let base_avail = (right_x1 - (btn_x1 + 3.0)).max(0.0);
+                let is_narrow = base_avail < 180.0;
+                let is_very_narrow = base_avail < 150.0;
+                let gap_hex = if is_narrow { 3.0 } else { 5.0 };
+                let gap_spoit = 2.0;
+                let gap_sw = if is_narrow { 3.0 } else { 5.0 };
+                let gap_rgb = if is_narrow { 4.0 } else { 7.0 };
+
                 // 2. 16進ボックス（小文字 #ffffff 等）
-                let hex_x0 = btn_x1 + 5.0;
+                let hex_x0 = btn_x1 + gap_hex;
                 let avail = (right_x1 - hex_x0).max(0.0);
-                let hex_w = (avail * 0.36).clamp(62.0, 94.0).min(avail);
+                let hex_w = if is_narrow {
+                    let max_hex = (avail - (gap_spoit + ctrl_h + gap_sw + ctrl_h + gap_rgb + 48.0)).max(50.0);
+                    (avail * 0.40).clamp(50.0, 68.0).min(max_hex).min(avail)
+                } else {
+                    (avail * 0.36).clamp(62.0, 94.0).min(avail)
+                };
                 let hex_x1 = hex_x0 + hex_w;
+                let hex_fmt = if is_very_narrow {
+                    &self.fmt_compact_center
+                } else {
+                    &self.fmt_value_center
+                };
                 if hex_x1 > hex_x0 + 8.0 {
                     self.fill_rect(hex_x0, ctrl_y0, hex_x1, ctrl_y1, self.theme.button_body)?;
                     self.stroke_rect(hex_x0, ctrl_y0, hex_x1, ctrl_y1, self.theme.border, 1.0)?;
                     self.draw_text(
                         hex,
-                        &self.fmt_value_center,
-                        hex_x0 + 2.0,
-                        ctrl_y0,
-                        hex_x1 - 2.0,
-                        ctrl_y1,
+                        hex_fmt,
+                        [hex_x0 + 2.0, ctrl_y0, hex_x1 - 2.0, ctrl_y1],
                         text_col,
                     )?;
                 }
 
                 // 3. スポイトボタン（正方形）
-                let spoit_x0 = hex_x1 + 2.0;
+                let spoit_x0 = hex_x1 + gap_spoit;
                 let spoit_x1 = spoit_x0 + ctrl_h;
                 if spoit_x1 <= right_x1 + 1.0 {
                     self.fill_rect(spoit_x0, ctrl_y0, spoit_x1, ctrl_y1, self.theme.button_body)?;
@@ -1256,7 +1262,7 @@ impl<'a> Painter<'a> {
                 }
 
                 // 4. 色スウォッチ正方形
-                let sw_x0 = spoit_x1 + 5.0;
+                let sw_x0 = spoit_x1 + gap_sw;
                 let sw_x1 = sw_x0 + ctrl_h;
                 if sw_x1 <= right_x1 + 1.0 {
                     if let Some([r, g, b, a]) = rgba {
@@ -1278,10 +1284,8 @@ impl<'a> Painter<'a> {
                     } else {
                         self.fill_rect(sw_x0, ctrl_y0, sw_x1, ctrl_y1, Rgba::from_hex(0x2a2a2a))?;
                         self.draw_line(
-                            sw_x0,
-                            ctrl_y1,
-                            sw_x1,
-                            ctrl_y0,
+                            (sw_x0, ctrl_y1),
+                            (sw_x1, ctrl_y0),
                             Rgba::from_hex(0xc04040),
                             1.3,
                             false,
@@ -1290,10 +1294,15 @@ impl<'a> Painter<'a> {
                     self.stroke_rect(sw_x0, ctrl_y0, sw_x1, ctrl_y1, self.theme.border, 1.0)?;
                 }
 
-                // 5. RGB 数値テキスト（枠なし）
-                let rgb_x0 = sw_x1 + 7.0;
+                // 5. RGB 数値テキスト（枠なし、残幅 24px 以上で表示）
+                let rgb_x0 = sw_x1 + gap_rgb;
+                let rgb_fmt = if is_very_narrow {
+                    &self.fmt_compact_left
+                } else {
+                    &self.fmt_value_left
+                };
                 if let Some([r, g, b, a]) = rgba
-                    && rgb_x0 + 16.0 < right_x1
+                    && right_x1 - rgb_x0 >= 24.0
                 {
                     let rgb_text = if *a < 255 {
                         format!("{r},{g},{b},{a}")
@@ -1302,11 +1311,8 @@ impl<'a> Painter<'a> {
                     };
                     self.draw_text(
                         &rgb_text,
-                        &self.fmt_value_left,
-                        rgb_x0,
-                        ctrl_y0,
-                        right_x1,
-                        ctrl_y1,
+                        rgb_fmt,
+                        [rgb_x0, ctrl_y0, right_x1, ctrl_y1],
                         text_col,
                     )?;
                 }
@@ -1319,28 +1325,22 @@ impl<'a> Painter<'a> {
                 self.draw_text(
                     label,
                     &self.fmt_label_center,
-                    btn_x0,
-                    y + 2.0,
-                    btn_x1,
-                    y + rh - 2.0,
+                    [btn_x0, y + 2.0, btn_x1, y + rh - 2.0],
                     text_col,
                 )?;
                 let box_x0 = btn_x1 + 10.0;
                 let box_x1 = right_x1;
                 self.fill_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.track_bg)?;
                 self.stroke_rect(box_x0, ctrl_y0, box_x1, ctrl_y1, self.theme.border, 1.0)?;
-                let fmt = if *multiline {
-                    &self.fmt_value_multi
+                let (fmt, top_pad) = if *multiline {
+                    (&self.fmt_value_multi, 3.0)
                 } else {
-                    &self.fmt_value_left
+                    (&self.fmt_value_left, 1.0)
                 };
                 self.draw_text(
                     value,
                     fmt,
-                    box_x0 + 6.0,
-                    ctrl_y0 + 1.0,
-                    box_x1 - 6.0,
-                    ctrl_y1 - 1.0,
+                    [box_x0 + 6.0, ctrl_y0 + top_pad, box_x1 - 6.0, ctrl_y1 - 1.0],
                     text_col,
                 )?;
             }
@@ -1373,6 +1373,7 @@ mod tests {
                 enabled: true,
                 locked: false,
                 is_io_merged: true,
+                is_object_base: true,
                 rows: vec![
                     UiRow::GroupHeader {
                         label: "描画".to_string(),
@@ -1489,7 +1490,7 @@ mod tests {
             dst[2] = src[0];
             dst[3] = src[3];
         }
-        let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("sample_panel.png");
+        let out_path = std::env::temp_dir().join("setting_panel_su_sample_panel.png");
         image::save_buffer(&out_path, &rgba, img.width, img.height, image::ColorType::Rgba8)
             .expect("save sample_panel.png failed");
     }
@@ -1503,6 +1504,7 @@ mod tests {
             enabled: true,
             locked: false,
             is_io_merged: false,
+            is_object_base: false,
             rows: vec![UiRow::Track {
                 label: "範囲".to_string(),
                 value: 24.0,
@@ -1529,13 +1531,15 @@ mod tests {
             enabled: false,
             locked: false,
             is_io_merged: false,
+            is_object_base: false,
             rows: vec![UiRow::Check {
                 label: "飽和する".to_string(),
                 checked: true,
             }],
         };
-        let expected_h = ((card_height(&c0) + card_height(&c1)) * 2.0).round() as u32;
-        let boundary_y = (card_height(&c0) * 2.0).round() as u32;
+        let row_h = Theme::default_aviutl2().item_height;
+        let expected_h = ((card_height(&c0, row_h) + card_height(&c1, row_h)) * 2.0).round() as u32;
+        let boundary_y = (card_height(&c0, row_h) * 2.0).round() as u32;
 
         let snap = ObjectSnapshot {
             object_id: 1,
@@ -1589,6 +1593,7 @@ mod tests {
                 enabled: true,
                 locked: false,
                 is_io_merged: false,
+                is_object_base: true,
                 rows: vec![UiRow::Color {
                     label: "色".to_string(),
                     hex: "#44bbff".to_string(),
@@ -1636,6 +1641,7 @@ mod tests {
                 enabled: true,
                 locked: false,
                 is_io_merged: false,
+                is_object_base: false,
                 rows: vec![UiRow::Track {
                     label: "強さ".to_string(),
                     value: 75.0,
@@ -1676,6 +1682,209 @@ mod tests {
         assert_ne!(
             img_split.bgra, img_curr.bgra,
             "AviUtl2 split mode and CurrentValue mode should produce different images"
+        );
+    }
+
+    #[test]
+    fn semi_transparent_header_does_not_double_blend() {
+        let mut theme = Theme::default_aviutl2();
+        theme.panel_bg = theme.panel_bg.with_alpha(128);
+        theme.header_bg = theme.header_bg.with_alpha(128);
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "ぼかし".to_string(),
+                effect_names: vec!["ぼかし".to_string()],
+                effect_ids: vec![1],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                is_object_base: false,
+                rows: vec![UiRow::Check {
+                    label: "固定".to_string(),
+                    checked: false,
+                }],
+            }],
+        };
+        let opts = RenderOptions {
+            panel_width: 360.0,
+            ui_scale: 1.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: false,
+            track_display: TrackDisplayMode::AviUtl2,
+            theme,
+        };
+        let img = render_snapshot(&snap, &opts).expect("semi render failed");
+        let stride = (img.width * 4) as usize;
+        // ヘッダー右側余白とカード本体右側余白の alpha が二重合成されず ~128 になること
+        let header_a = img.bgra[(12 * stride) + (300 * 4) + 3];
+        let body_a = img.bgra[(38 * stride) + (300 * 4) + 3];
+        assert!(
+            header_a.abs_diff(128) <= 2,
+            "header alpha should be ~128 without double blend, got {header_a}"
+        );
+        assert!(
+            body_a.abs_diff(128) <= 2,
+            "body alpha should be ~128, got {body_a}"
+        );
+    }
+
+    #[test]
+    fn clamps_tall_panel_without_right_transparent_margin() {
+        let cards: Vec<EffectCard> = (0..60)
+            .map(|i| EffectCard {
+                title: format!("フィルタ{i}"),
+                effect_names: vec![format!("フィルタ{i}")],
+                effect_ids: vec![i + 1],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                is_object_base: false,
+                rows: vec![UiRow::Check {
+                    label: "有効".to_string(),
+                    checked: true,
+                }],
+            })
+            .collect();
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
+            flags: ObjectFlags::default(),
+            cards,
+        };
+        let opts = RenderOptions {
+            panel_width: 400.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
+            theme: Theme::default_aviutl2(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("tall render failed");
+        assert_eq!(img.height, MAX_TEXTURE_DIM);
+        let stride = (img.width * 4) as usize;
+        let right_x = (img.width - 1) as usize;
+        let mid_y = (img.height / 2) as usize;
+        assert_eq!(
+            img.bgra[mid_y * stride + right_x * 4 + 3],
+            255,
+            "rightmost column should be opaque without empty margin"
+        );
+    }
+
+    #[test]
+    fn clamps_excessive_scroll_y() {
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "ぼかし".to_string(),
+                effect_names: vec!["ぼかし".to_string()],
+                effect_ids: vec![1],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                is_object_base: false,
+                rows: vec![UiRow::Check {
+                    label: "固定".to_string(),
+                    checked: true,
+                }],
+            }],
+        };
+        let opts = RenderOptions {
+            panel_width: 360.0,
+            ui_scale: 1.0,
+            max_height: 40.0,
+            scroll_y: 9999.0,
+            show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
+            theme: Theme::default_aviutl2(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("scroll clamp render failed");
+        let stride = (img.width * 4) as usize;
+        let mid_y = (img.height / 2) as usize;
+        assert_eq!(
+            img.bgra[mid_y * stride + 180 * 4 + 3],
+            255,
+            "clamped scroll should keep card pixels visible"
+        );
+    }
+
+    #[test]
+    fn renders_narrow_color_row_and_four_icon_filter_card() {
+        let snap = ObjectSnapshot {
+            object_id: 1,
+            layer: 1,
+            frame_start: 0,
+            frame_end: 100,
+            scene_frame: 0.0,
+            section_count: 1,
+            current_section: 0,
+            section_frames: vec![0],
+            flags: ObjectFlags::default(),
+            cards: vec![EffectCard {
+                title: "単色化".to_string(),
+                effect_names: vec!["単色化".to_string()],
+                effect_ids: vec![2],
+                enabled: true,
+                locked: false,
+                is_io_merged: false,
+                is_object_base: false,
+                rows: vec![
+                    UiRow::Color {
+                        label: "色".to_string(),
+                        hex: "#44bbff".to_string(),
+                        rgba: Some([68, 187, 255, 255]),
+                    },
+                    UiRow::Text {
+                        label: "説明".to_string(),
+                        value: "1行目\n2行目".to_string(),
+                        multiline: true,
+                    },
+                ],
+            }],
+        };
+        let opts = RenderOptions {
+            panel_width: 220.0,
+            ui_scale: 2.0,
+            max_height: 0.0,
+            scroll_y: 0.0,
+            show_header_icons: true,
+            track_display: TrackDisplayMode::AviUtl2,
+            theme: Theme::default_aviutl2(),
+        };
+        let img = render_snapshot(&snap, &opts).expect("narrow render failed");
+        let blue_pixels = img
+            .bgra
+            .chunks_exact(4)
+            .filter(|px| px[0] > 200 && px[2] < 100 && px[3] == 255)
+            .count();
+        assert!(
+            blue_pixels > 100,
+            "expected blue swatch pixels at narrow width 220, got {blue_pixels}"
         );
     }
 }

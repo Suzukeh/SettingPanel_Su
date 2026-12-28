@@ -4,6 +4,8 @@
 --select@display_mode:表示方法=0,パネルのみ=0,元画像に重ねる=1,元画像の右=2,元画像の下=3
 --track@offset_x:Xオフセット,-2000,2000,0,1
 --track@offset_y:Yオフセット,-2000,2000,0,1
+--hide@offset_x:display_mode==0
+--hide@offset_y:display_mode==0
 --check@hide_on_save:動画出力時は非表示,false
 
 --group:表示絞り込み,true
@@ -65,8 +67,22 @@ local opts = {
 
 -- 常に自身の effect_id を渡し、適用位置より上の項目のみを表示する
 local scene_frame = obj.frame_s + obj.frame
-local w, h, token = mod.render_panel(obj.layer, scene_frame, obj.frame_s, obj.id, obj.effect_id, opts)
+local rok, w, h, token = pcall(
+    mod.render_panel,
+    obj.layer,
+    scene_frame,
+    obj.frame_s,
+    obj.id,
+    obj.effect_id,
+    opts
+)
+if not rok then
+    return
+end
 if not w or w <= 0 or h <= 0 or not token or token <= 0 then
+    if display_mode == 0 then
+        obj.clearbuffer("object", 1, 1)
+    end
     return
 end
 
@@ -74,9 +90,13 @@ local ow, oh = obj.w, obj.h
 if display_mode == 0 or ow <= 0 or oh <= 0 then
     obj.clearbuffer("object", w, h)
     local dst, dw, dh = obj.getpixeldata("object", "bgra")
-    if dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh) then
-        obj.putpixeldata("object", dst, dw, dh, "bgra")
+    if not (dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh)) then
+        if mod.discard_panel then
+            mod.discard_panel(token)
+        end
+        return
     end
+    obj.putpixeldata("object", dst, dw, dh, "bgra")
     if display_mode ~= 0 then
         obj.ox = obj.ox + offset_x
         obj.oy = obj.oy + offset_y
@@ -93,6 +113,9 @@ obj.copybuffer("cache:SettingPanel_Su_orig", "object")
 obj.clearbuffer("cache:SettingPanel_Su_panel", w, h)
 local dst, dw, dh = obj.getpixeldata("cache:SettingPanel_Su_panel", "bgra")
 if not (dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh)) then
+    if mod.discard_panel then
+        mod.discard_panel(token)
+    end
     obj.copybuffer("object", "cache:SettingPanel_Su_orig")
     return
 end
@@ -114,8 +137,9 @@ local min_x = math.min(-ow * 0.5, px - w * 0.5)
 local max_x = math.max(ow * 0.5, px + w * 0.5)
 local min_y = math.min(-oh * 0.5, py - h * 0.5)
 local max_y = math.max(oh * 0.5, py + h * 0.5)
-local cw = math.max(1, math.ceil(max_x - min_x))
-local ch = math.max(1, math.ceil(max_y - min_y))
+local max_dim = math.max(4096, ow, oh)
+local cw = math.min(max_dim, math.max(1, math.ceil(max_x - min_x)))
+local ch = math.min(max_dim, math.max(1, math.ceil(max_y - min_y)))
 local mid_x = (min_x + max_x) * 0.5
 local mid_y = (min_y + max_y) * 0.5
 

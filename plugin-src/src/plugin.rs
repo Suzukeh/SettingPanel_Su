@@ -34,6 +34,7 @@ impl GenericPlugin for SettingPanelPlugin {
     fn register(&mut self, registry: &mut HostAppHandle) {
         registry.register_script_module(Some("SettingPanel_Su"), &self.module);
         EDIT_HANDLE.init(registry.create_edit_handle());
+        crate::style::mark_config_ready();
     }
 
     fn on_project_load(&mut self, _project: &mut ProjectFile) {

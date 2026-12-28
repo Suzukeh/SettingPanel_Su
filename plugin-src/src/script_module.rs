@@ -2,6 +2,7 @@ use std::sync::{
     Mutex,
     atomic::{AtomicI32, Ordering},
 };
+use std::time::{Duration, Instant};
 
 use aviutl2::module::{ScriptModuleCallHandle, ScriptModuleFunctions};
 
@@ -9,12 +10,14 @@ use crate::inspector::{InspectOptions, get_effect_names, inspect_object};
 use crate::renderer::{RenderOptions, TrackDisplayMode, render_snapshot};
 use crate::style::{CustomColors, Theme, ThemeMode};
 
-const MAX_STORED_PANELS: usize = 32;
+const MAX_STORED_PANELS: usize = 64;
+const PANEL_TTL: Duration = Duration::from_secs(30);
 
 struct StoredPanel {
     width: i32,
     height: i32,
     bgra: Vec<u8>,
+    created_at: Instant,
 }
 
 static NEXT_TOKEN: AtomicI32 = AtomicI32::new(1);
@@ -27,7 +30,9 @@ fn store_panel(width: u32, height: u32, bgra: Vec<u8>) -> i32 {
         NEXT_TOKEN.store(2, Ordering::Relaxed);
         token = 1;
     }
+    let now = Instant::now();
     if let Ok(mut store) = PANEL_STORE.lock() {
+        store.retain(|(_, p)| now.saturating_duration_since(p.created_at) < PANEL_TTL);
         if store.len() >= MAX_STORED_PANELS {
             let overflow = store.len() + 1 - MAX_STORED_PANELS;
             store.drain(0..overflow);
@@ -38,6 +43,7 @@ fn store_panel(width: u32, height: u32, bgra: Vec<u8>) -> i32 {
                 width: width as i32,
                 height: height as i32,
                 bgra,
+                created_at: now,
             },
         ));
     }
@@ -226,6 +232,13 @@ impl InspectorModule {
             std::ptr::copy_nonoverlapping(panel.bgra.as_ptr(), dst_ptr, expected);
         }
         params.push_result_boolean(true);
+    }
+
+    #[direct]
+    fn discard_panel(&self, params: &mut ScriptModuleCallHandle) {
+        let token = params.get_param_int(0).unwrap_or(0);
+        let removed = token > 0 && take_panel(token).is_some();
+        params.push_result_boolean(removed);
     }
 
     #[direct]

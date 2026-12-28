@@ -88,19 +88,19 @@
     "version": [
       {
         "version": "v0.1.0",
-        "release_date": "2026-12-27",
+        "release_date": "2026-12-28",
         "file": [
           {
             "path": "{pluginsDir}/SettingPanel_Su/SettingPanel_Su.aux2",
-            "XXH3_128": "53a7186e46f778dcae6d41800f463fdc"
+            "XXH3_128": "f45e3dcfc8bc0e9a499ed006ebd4ea8b"
           },
           {
             "path": "{scriptsDir}/SettingPanel_Su/SettingPanelObj_Su.obj2",
-            "XXH3_128": "10702136abe3f2e0fd4da54fc3ced29c"
+            "XXH3_128": "87af157f9212235c96aef6084fb848e2"
           },
           {
             "path": "{scriptsDir}/SettingPanel_Su/SettingPanel_Su.anm2",
-            "XXH3_128": "d192042cdd5989df8c100f8e199b25cc"
+            "XXH3_128": "dd7b8e77a9f64906df1993d1018ca985"
           }
         ]
       }

@@ -10,7 +10,6 @@ use serde::Serialize;
 struct EffectCatalog {
     types: HashMap<String, EffectType>,
     items: HashMap<String, Vec<EffectItemInfo>>,
-    group_members: HashMap<(String, String), Vec<String>>,
 }
 
 static EFFECT_CATALOG: LazyLock<RwLock<EffectCatalog>> =
@@ -31,15 +30,6 @@ pub fn preload_effect_catalog() {
     for eff in effects {
         cat.types.insert(eff.name.clone(), eff.effect_type);
         if let Ok(items) = crate::plugin::EDIT_HANDLE.get_effect_items(&eff.name) {
-            for item in &items {
-                if item.item_type == EffectItemType::NumberGroup
-                    && let Ok(Some(members)) = crate::plugin::EDIT_HANDLE
-                        .get_effect_item_group_names(&eff.name, &item.name)
-                {
-                    cat.group_members
-                        .insert((eff.name.clone(), item.name.clone()), members);
-                }
-            }
             cat.items.insert(eff.name, items);
         }
     }
@@ -131,6 +121,7 @@ pub struct EffectCard {
     pub enabled: bool,
     pub locked: bool,
     pub is_io_merged: bool,
+    pub is_object_base: bool,
     pub rows: Vec<UiRow>,
 }
 
@@ -307,6 +298,42 @@ pub fn resolve_active_section(
     (sec_idx, sec_start, sec_end)
 }
 
+/// キーフレーム配列・中間点無視フラグ・現在区間から始点/終点値を選択する。
+pub fn select_section_endpoints(
+    kfs: &[f64],
+    twopoint: bool,
+    current_section: usize,
+) -> Option<(f64, f64)> {
+    if kfs.len() < 2 {
+        return None;
+    }
+    if twopoint || kfs.len() == 2 {
+        Some((kfs[0], *kfs.last()?))
+    } else {
+        let s = current_section.min(kfs.len() - 2);
+        Some((kfs[s], kfs[s + 1]))
+    }
+}
+
+/// 同名エフェクト重複時に未使用のエイリアスセクションを順に割り当てる。
+fn match_alias_section<'a>(
+    alias_sections: &'a [AliasSection],
+    used: &mut [bool],
+    idx: usize,
+    name: &str,
+) -> Option<&'a AliasSection> {
+    if idx < alias_sections.len() && !used[idx] && alias_sections[idx].name == name {
+        used[idx] = true;
+        return Some(&alias_sections[idx]);
+    }
+    let (found_idx, sec) = alias_sections
+        .iter()
+        .enumerate()
+        .find(|(i, s)| !used[*i] && s.name == name)?;
+    used[found_idx] = true;
+    Some(sec)
+}
+
 #[derive(Debug, Clone, Copy)]
 struct SectionContext {
     current_section: usize,
@@ -314,7 +341,6 @@ struct SectionContext {
     sec_end: usize,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_track_row(
     read_section: &ReadSection,
     eff: aviutl2::generic::EffectHandle,
@@ -322,10 +348,8 @@ fn build_track_row(
     item_name: &str,
     raw_str: Option<&str>,
     val: f64,
-    scene_frame: f64,
     sec: SectionContext,
 ) -> UiRow {
-    let _ = scene_frame;
     let track_info = read_section.get_effect_track_info(eff, item_name).ok();
     let motion_mode = track_info.as_ref().and_then(|i| i.mode.clone());
     let has_motion = motion_mode.is_some();
@@ -337,13 +361,8 @@ fn build_track_row(
 
     let (start_value, end_value) = if has_motion {
         let kfs = raw_str.map(parse_track_keyframes).unwrap_or_default();
-        if kfs.len() >= 2 {
-            if twopoint || kfs.len() == 2 {
-                (kfs[0], kfs[1])
-            } else {
-                let s = sec.current_section.min(kfs.len() - 2);
-                (kfs[s], kfs[s + 1])
-            }
+        if let Some(pair) = select_section_endpoints(&kfs, twopoint, sec.current_section) {
+            pair
         } else {
             let sv = read_section
                 .get_effect_track_value(eff, item_name, sec.sec_start as f64)
@@ -387,17 +406,28 @@ fn build_track_row(
     }
 }
 
-/// エイリアス文字列のトラックバー値（例: "100.000", "0.00,10.00,直線移動"）から小数点桁数を取得する。
+/// エイリアス文字列のトラックバー値（例: "100.000", "0,0.5,直線移動"）から最大小数点桁数を取得する。
 pub fn decimal_places_from_alias(raw: Option<&str>) -> usize {
     let Some(raw) = raw else {
         return 2;
     };
-    let first = raw.split(',').next().unwrap_or(raw).trim();
-    if let Some((_, frac)) = first.split_once('.') {
-        frac.chars().take_while(|c| c.is_ascii_digit()).count()
-    } else {
-        0
+    let mut max_decimals = 0usize;
+    for tok in raw.split(',') {
+        let s = tok.trim();
+        if s.is_empty() {
+            break;
+        }
+        match s.parse::<f64>() {
+            Ok(v) if v.is_finite() => {
+                if let Some((_, frac)) = s.split_once('.') {
+                    let count = frac.chars().take_while(|c| c.is_ascii_digit()).count();
+                    max_decimals = max_decimals.max(count);
+                }
+            }
+            _ => break,
+        }
     }
+    max_decimals
 }
 
 pub fn format_track_value(value: f64, decimals: usize) -> String {
@@ -641,6 +671,7 @@ pub fn inspect_object(
     }
 
     let mut raw_effects = Vec::with_capacity(total);
+    let mut used_alias = vec![false; alias_sections.len()];
     for (idx, eff) in effects.into_iter().enumerate() {
         let name = match read_section.get_effect_name(eff) {
             Ok(n) => n,
@@ -651,9 +682,7 @@ pub fn inspect_object(
         let locked = read_section.get_effect_lock(eff).unwrap_or(false);
         let effect_type = lookup_effect_type(&name)
             .unwrap_or_else(|| fallback_effect_type(&name, idx, total));
-        let alias = alias_sections.get(idx).filter(|s| s.name == name).or_else(|| {
-            alias_sections.iter().find(|s| s.name == name)
-        });
+        let alias = match_alias_section(&alias_sections, &mut used_alias, idx, &name);
         let rows = build_effect_rows(
             read_section,
             eff,
@@ -712,9 +741,10 @@ pub fn inspect_object(
             title: format!("{} [{}]", input.name, output.name),
             effect_names: vec![input.name.clone(), output.name.clone()],
             effect_ids: vec![input.effect_id, output.effect_id],
-            enabled: input.enabled,
-            locked: input.locked,
+            enabled: input.enabled && output.enabled,
+            locked: input.locked || output.locked,
             is_io_merged: true,
+            is_object_base: true,
             rows,
         });
         for (idx, eff) in raw_effects.into_iter().enumerate() {
@@ -728,6 +758,7 @@ pub fn inspect_object(
                 enabled: eff.enabled,
                 locked: eff.locked,
                 is_io_merged: false,
+                is_object_base: false,
                 rows: eff.rows,
             });
         }
@@ -738,6 +769,7 @@ pub fn inspect_object(
             {
                 continue;
             }
+            let is_object_base = eff.effect_type == EffectType::Input;
             cards.push(EffectCard {
                 title: eff.name.clone(),
                 effect_names: vec![eff.name],
@@ -745,6 +777,7 @@ pub fn inspect_object(
                 enabled: eff.enabled,
                 locked: eff.locked,
                 is_io_merged: false,
+                is_object_base,
                 rows: eff.rows,
             });
         }
@@ -853,7 +886,6 @@ fn build_effect_rows(
                     &item.name,
                     raw_str.as_deref(),
                     val,
-                    scene_frame,
                     sec,
                 ));
             }
@@ -989,7 +1021,6 @@ fn build_rows_from_alias(
                 key,
                 Some(raw_str),
                 val,
-                scene_frame,
                 sec,
             ));
         } else if let Ok(checked) = read_section.get_effect_check_value(eff, key, scene_frame_usize) {
@@ -1054,6 +1085,9 @@ Y=0
         assert_eq!(decimal_places_from_alias(secs[1].get("X")), 0);
         assert_eq!(decimal_places_from_alias(secs[1].get("拡大率")), 3);
         assert_eq!(decimal_places_from_alias(secs[1].get("透明度")), 2);
+        assert_eq!(decimal_places_from_alias(Some("0,0.5,直線移動")), 1);
+        assert_eq!(decimal_places_from_alias(Some("10.25,20,直線移動")), 2);
+        assert_eq!(decimal_places_from_alias(Some("0,50,100,直線移動(時間制御),0")), 0);
         assert_eq!(format_track_value(-0.0001, 2), "0.00");
         assert_eq!(format_track_value(100.0, 3), "100.000");
     }
@@ -1073,6 +1107,7 @@ Y=0
             enabled: true,
             locked: false,
             is_io_merged: false,
+            is_object_base: false,
             rows: Vec::new(),
         };
         let mut cards = vec![
@@ -1116,5 +1151,37 @@ Y=0
         // クランプ
         assert_eq!(resolve_active_section(&frames, 100, 0.0), (0, 10, 40));
         assert_eq!(resolve_active_section(&frames, 100, 150.0), (2, 70, 100));
+    }
+
+    #[test]
+    fn selects_endpoints_with_and_without_twopoint() {
+        let kfs = [0.0, 50.0, 100.0];
+        assert_eq!(select_section_endpoints(&kfs, true, 0), Some((0.0, 100.0)));
+        assert_eq!(select_section_endpoints(&kfs, true, 1), Some((0.0, 100.0)));
+        assert_eq!(select_section_endpoints(&kfs, false, 0), Some((0.0, 50.0)));
+        assert_eq!(select_section_endpoints(&kfs, false, 1), Some((50.0, 100.0)));
+        assert_eq!(select_section_endpoints(&[42.0], false, 0), None);
+    }
+
+    #[test]
+    fn matches_duplicate_effect_aliases_without_reusing() {
+        let secs = vec![
+            AliasSection {
+                name: "ぼかし".to_string(),
+                items: vec![("範囲".to_string(), "10".to_string())],
+            },
+            AliasSection {
+                name: "ぼかし".to_string(),
+                items: vec![("範囲".to_string(), "80".to_string())],
+            },
+        ];
+        let mut used = vec![false; secs.len()];
+        // インデックスがずれた状態でも 1 件目 -> 2 件目の順に割り当てられる
+        let first = match_alias_section(&secs, &mut used, 2, "ぼかし").unwrap();
+        let second = match_alias_section(&secs, &mut used, 3, "ぼかし").unwrap();
+        let third = match_alias_section(&secs, &mut used, 4, "ぼかし");
+        assert_eq!(first.get("範囲"), Some("10"));
+        assert_eq!(second.get("範囲"), Some("80"));
+        assert!(third.is_none());
     }
 }

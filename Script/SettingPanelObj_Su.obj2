@@ -43,11 +43,17 @@ end
 
 local lyr
 if target_mode == 0 then
-    lyr = math.max(1, obj.layer - math.floor(layer_offset))
+    lyr = obj.layer - math.floor(layer_offset)
 elseif target_mode == 1 then
     lyr = obj.layer + math.floor(layer_offset)
 else
     lyr = math.max(1, math.floor(target_layer))
+end
+
+if lyr < 1 then
+    obj.setfont("Yu Gothic UI", 20, 3, 0xcccccc, 0x000000)
+    obj.load("text", "対象レイヤーが存在しません")
+    return
 end
 
 local opts = {
@@ -72,7 +78,12 @@ local opts = {
 }
 
 local scene_frame = obj.frame_s + obj.frame
-local w, h, token = mod.render_panel(lyr, scene_frame, -1, 0, 0, opts)
+local rok, w, h, token = pcall(mod.render_panel, lyr, scene_frame, -1, 0, 0, opts)
+if not rok then
+    obj.setfont("Yu Gothic UI", 20, 3, 0xff8080, 0x000000)
+    obj.load("text", tostring(w or "SettingPanel_Su 描画エラー"))
+    return
+end
 if not w or w <= 0 or h <= 0 or not token or token <= 0 then
     obj.setfont("Yu Gothic UI", 20, 3, 0xcccccc, 0x000000)
     obj.load("text", string.format("Layer %d に表示対象がありません", lyr))
@@ -81,6 +92,10 @@ end
 
 obj.clearbuffer("object", w, h)
 local dst, dw, dh = obj.getpixeldata("object", "bgra")
-if dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh) then
-    obj.putpixeldata("object", dst, dw, dh, "bgra")
+if not (dst and dw == w and dh == h and mod.blit_panel(token, dst, dw, dh)) then
+    if mod.discard_panel then
+        mod.discard_panel(token)
+    end
+    return
 end
+obj.putpixeldata("object", dst, dw, dh, "bgra")

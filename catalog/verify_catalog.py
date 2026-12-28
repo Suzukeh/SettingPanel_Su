@@ -128,9 +128,11 @@ def main() -> None:
             else:
                 print(f"[OK] XXH3_128 verified ({zip_member}, zip only): {expected}")
 
-        # 本番配置の .aux2 も存在すれば照合
-        prod_aux2 = Path(r"C:\AviUtl2\data\Plugin\SettingPanel_Su\SettingPanel_Su.aux2")
-        if prod_aux2.is_file():
+        # 本番 AviUtl2 環境がある場合は .aux2 配置とスクリプト重複を厳密に検査
+        prod_plugin_root = Path(r"C:\AviUtl2\data\Plugin")
+        prod_aux2 = prod_plugin_root / "SettingPanel_Su" / "SettingPanel_Su.aux2"
+        if prod_plugin_root.is_dir():
+            assert prod_aux2.is_file(), f"Missing prod aux2: {prod_aux2}"
             aux_expected = next(
                 f["XXH3_128"]
                 for f in ver_entries[0]["file"]
@@ -141,6 +143,15 @@ def main() -> None:
                 f"Prod aux2 XXH3_128 mismatch: {actual_prod} != {aux_expected}"
             )
             print(f"[OK] Prod aux2 XXH3_128 verified: {actual_prod}")
+
+        manual_dir = Path(r"C:\AviUtl2\data\Script\Suzuke")
+        catalog_dir = Path(r"C:\AviUtl2\data\Script\SettingPanel_Su")
+        if manual_dir.is_dir() and catalog_dir.is_dir():
+            manual_scripts = {p.name for p in manual_dir.iterdir() if p.is_file() and "SettingPanel" in p.name}
+            catalog_scripts = {p.name for p in catalog_dir.iterdir() if p.is_file()}
+            dups = sorted(manual_scripts & catalog_scripts)
+            assert not dups, f"Duplicate scripts in Suzuke and SettingPanel_Su: {dups}"
+            print("[OK] No duplicate scripts between manual and catalog dirs")
 
     print("[OK] gui-import.json array format & direct:null verified")
     print("[OK] raw catalog json consistency verified")

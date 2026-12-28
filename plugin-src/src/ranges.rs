@@ -20,22 +20,26 @@ pub fn preload_script_ranges(script_root: &Path) {
     }
 }
 
-fn ensure_script_ranges() -> Option<RangeMap> {
+fn ensure_script_ranges_loaded() -> bool {
     if let Ok(guard) = SCRIPT_RANGES.read()
-        && let Some(ref map) = *guard
+        && guard.is_some()
     {
-        return Some(map.clone());
+        return true;
     }
     if !crate::style::is_config_ready() {
-        return None;
+        return false;
     }
-    let root = std::panic::catch_unwind(|| aviutl2::config::app_data_path().join("Script"))
-        .ok()?;
+    let Some(root) = std::panic::catch_unwind(|| aviutl2::config::app_data_path().join("Script"))
+        .ok()
+    else {
+        return false;
+    };
     let map = scan_script_dir(&root);
     if let Ok(mut guard) = SCRIPT_RANGES.write() {
-        *guard = Some(map.clone());
+        *guard = Some(map);
+        return true;
     }
-    Some(map)
+    false
 }
 
 pub fn normalize(value: f64, min: f64, max: f64) -> f32 {
@@ -76,17 +80,17 @@ pub fn resolve_range(effect_name: &str, item_name: &str, value: f64) -> (f64, f6
 }
 
 fn lookup_script_range(effect_name: &str, item_name: &str) -> Option<(f64, f64)> {
-    let guard = SCRIPT_RANGES.read().ok();
-    if let Some(ref g) = guard
-        && let Some(ref map) = **g
-    {
-        return map
-            .get(&(effect_name.to_string(), item_name.to_string()))
-            .copied();
+    let loaded = SCRIPT_RANGES
+        .read()
+        .ok()
+        .is_some_and(|guard| guard.is_some());
+    if !loaded && !ensure_script_ranges_loaded() {
+        return None;
     }
-    drop(guard);
-    let map = ensure_script_ranges()?;
-    map.get(&(effect_name.to_string(), item_name.to_string()))
+    let guard = SCRIPT_RANGES.read().ok()?;
+    guard
+        .as_ref()?
+        .get(&(effect_name.to_string(), item_name.to_string()))
         .copied()
 }
 
@@ -132,7 +136,7 @@ fn lookup_builtin_range(effect_name: &str, item_name: &str) -> Option<(f64, f64)
         ("テキスト", "字間" | "行間") => (-200.0, 200.0),
         ("テキスト", "表示速度") => (0.0, 100.0),
         ("図形", "サイズ") => (0.0, 2000.0),
-        ("図形", "ライン幅") => (0.0, 500.0),
+        ("図形", "ライン幅") => (0.0, 4000.0),
         ("カメラ制御", "X" | "Y" | "Z" | "目標X" | "目標Y" | "目標Z") => (-2000.0, 2000.0),
         ("カメラ制御", "傾き") => (-360.0, 360.0),
         ("カメラ制御", "深度ぼけ") => (0.0, 100.0),
@@ -327,5 +331,10 @@ mod tests {
         assert!((norm - 0.5).abs() < 1e-5);
         let (_, _, norm_alpha) = resolve_range("基本出力", "透明度", 0.0);
         assert!((norm_alpha - 0.0).abs() < 1e-5);
+        let (lmin, lmax, lnorm_mid) = resolve_range("図形", "ライン幅", 2000.0);
+        assert_eq!((lmin, lmax), (0.0, 4000.0));
+        assert!((lnorm_mid - 0.5).abs() < 1e-5);
+        let (_, _, lnorm_max) = resolve_range("図形", "ライン幅", 4000.0);
+        assert!((lnorm_max - 1.0).abs() < 1e-5);
     }
 }
