@@ -27,7 +27,7 @@ ID は **`Suzuke.SettingPanel_Su`** です。登録はカタログ本体アプ�
 2. **JSON入力** を開き、`catalog/Suzuke.SettingPanel_Su.gui-import.json` の中身を貼り付ける
 3. 取り込まれた ID（`Suzuke.SettingPanel_Su`）・各項目を確認する
 4. `catalog/images/` のサムネイル 1 点と説明画像 2 点をアップロードする
-5. **テスト** を実行し、`SettingPanel_Su-v0.1.0.zip` の取得・配置手順・ハッシュが通ることを確認する
+5. **テスト** を実行し、`SettingPanel_Su-v0.1.1.zip` の取得・配置手順・ハッシュが通ることを確認する
 6. 問題なければユーザー操作で送信する
 
 ## 検証スクリプト

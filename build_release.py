@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """SettingPanel_Su の配布 zip を作成する。
 
-  python build_release.py --version v0.1.0
-  python build_release.py --version v0.1.0 --dll D:/cargo-target/setting_panel_Su/x86_64-pc-windows-msvc/release/setting_panel_su.dll
+  python build_release.py --version v0.1.1
+  python build_release.py --version v0.1.1 --dll D:/cargo-target/setting_panel_Su/x86_64-pc-windows-msvc/release/setting_panel_su.dll
 """
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def resolve_dll(explicit: str | None) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--version", default="v0.1.0")
+    parser.add_argument("--version", default="v0.1.1")
     parser.add_argument("--dll", default=None)
     args = parser.parse_args()
 

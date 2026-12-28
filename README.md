@@ -123,7 +123,7 @@ cargo build --release --target x86_64-pc-windows-msvc
 配布用 zip を作成する場合:
 
 ```powershell
-python build_release.py --version v0.1.0 --dll path\to\setting_panel_su.dll
+python build_release.py --version v0.1.1 --dll path\to\setting_panel_su.dll
 ```
 
 （`--dll` を省略した場合は `CARGO_TARGET_DIR` または `plugin-src/target/release/setting_panel_su.dll` を自動検索します。）

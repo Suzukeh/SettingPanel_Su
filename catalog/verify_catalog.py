@@ -87,6 +87,21 @@ def main() -> None:
             with Image.open(fpath) as im:
                 assert im.size == (1280, 720), f"infoImg size must be 1280x720, got {im.size}"
 
+    # 全バージョンエントリの重複なし・file パス整合を検証
+    seen_versions: set[str] = set()
+    install_dsts = {
+        f"{step['to'].rstrip('/')}/{Path(step['from'].removeprefix('{tmp}/')).name}"
+        for step in entry["installer"]["install"]
+        if step["action"] == "copy"
+    }
+    for vitem in entry["version"]:
+        vname = vitem["version"]
+        assert vname not in seen_versions, f"Duplicate version entry: {vname}"
+        seen_versions.add(vname)
+        vpaths = {fitem["path"] for fitem in vitem["file"]}
+        assert vpaths == install_dsts, f"file paths mismatch in {vname}: {vpaths} != {install_dsts}"
+    print(f"[OK] version entries validated: {[v['version'] for v in entry['version']]}")
+
     ver_entries = [v for v in entry["version"] if v["version"] == version]
     assert len(ver_entries) == 1
 

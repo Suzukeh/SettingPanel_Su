@@ -1,4 +1,4 @@
---information:SettingPanelObj_Su v0.1.0 by Suzuke
+--information:SettingPanelObj_Su v0.1.1 by Suzuke
 --label:情報
 
 --select@target_mode:対象指定=0,上のレイヤー=0,下のレイヤー=1,レイヤー番号指定=2
